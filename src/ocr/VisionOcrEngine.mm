@@ -39,7 +39,8 @@ public:
             return;
         }
 
-        m_running = true;
+        const auto generation = m_generation;
+        const QPointer<VisionOcrEngine> self(this);
         // Vision is CPU/GPU-bound and synchronous; move it off the UI thread.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             VNImageRequestHandler* handler =
@@ -71,12 +72,10 @@ public:
 
             // Back to the Qt thread; dropped when a newer recognize() or
             // cancel() superseded this job.
-            QPointer<VisionOcrEngine> self(this);
-            QMetaObject::invokeMethod(qApp, [self, text, failure]() {
-                if (!self || !self->m_running) {
+            QMetaObject::invokeMethod(qApp, [self, generation, text, failure]() {
+                if (!self || self->m_generation != generation) {
                     return;
                 }
-                self->m_running = false;
                 if (!failure.isEmpty()) {
                     emit self->recognitionFailed(failure);
                 } else {
@@ -90,11 +89,11 @@ public:
     {
         // The Vision request itself cannot be cancelled cheaply; mark the
         // job superseded so its completion is dropped.
-        m_running = false;
+        ++m_generation;
     }
 
 private:
-    bool m_running = false;
+    quint64 m_generation = 0;
 };
 
 CGImageRef CGImageCreateFromQImage(const QImage& image)

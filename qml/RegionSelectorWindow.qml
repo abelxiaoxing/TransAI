@@ -22,6 +22,12 @@ Window {
     signal canceled()
 
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    // FullScreen is a WM request. Also size the frozen preview to its screen
+    // when that request isn't handled (e.g. an unmanaged X11 display).
+    x: screen.virtualX
+    y: screen.virtualY
+    width: screen.width
+    height: screen.height
     visibility: Window.FullScreen
     color: "black"
     visible: true

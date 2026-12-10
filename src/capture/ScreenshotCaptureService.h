@@ -3,6 +3,8 @@
 
 #include <QImage>
 #include <QObject>
+#include <QVariantList>
+#include <functional>
 
 class PortalScreenshotBackend;
 
@@ -35,11 +37,11 @@ public:
     // In-app region selection protocol (non-Wayland path). After
     // regionSelectionRequested(), QML reads grabbedScreenInfos() to build the
     // overlays, then answers with exactly one of finish/cancel.
-    // Each info: {previewWidth, previewHeight, dataUrl} — the preview may be
-    // smaller than the original grab; finishRegionSelection() receives rect
-    // in PREVIEW pixels and maps it back to the original image.
-    Q_INVOKABLE QVariantList grabbedScreenInfos();
-    Q_INVOKABLE void finishRegionSelection(int screenIndex, int x, int y, int width, int height);
+    // Each info: {screenIndex, previewWidth, previewHeight, dataUrl}.
+    // screenIndex identifies the original GUI screen; finishRegionSelection
+    // takes the compact slot in this list and a rect in preview pixels.
+    Q_INVOKABLE QVariantList grabbedScreenInfos() const;
+    Q_INVOKABLE void finishRegionSelection(int captureSlot, int x, int y, int width, int height);
     Q_INVOKABLE void cancelRegionSelection();
 
 signals:
@@ -51,17 +53,22 @@ signals:
     // should open the region-selection overlays.
     void regionSelectionRequested();
 
+protected:
+    // Grab and encode one screen at a time; failed screens have no overlay.
+    void beginRegionSelection(int screenCount, const std::function<QImage(int)>& grabScreen);
+
 private:
     void setCaptureInProgress(bool inProgress);
-    void clearGrabbedScreens();
 
     PortalScreenshotBackend* m_portalBackend = nullptr;
     bool m_captureInProgress = false;
-    // Original grabs and their preview encodings, parallel arrays, valid
-    // between regionSelectionRequested() and finish/cancel.
-    QList<QImage> m_grabbedImages;
-    QList<QSize> m_previewSizes;
-    QList<QString> m_previewDataUrls;
+    struct GrabbedScreen {
+        int screenIndex;
+        QImage original;
+        QSize previewSize;
+        QString dataUrl;
+    };
+    QList<GrabbedScreen> m_grabbedScreens;
 };
 
 #endif // SCREENSHOT_CAPTURE_SERVICE_H

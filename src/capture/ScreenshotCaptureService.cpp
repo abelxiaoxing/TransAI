@@ -54,34 +54,30 @@ void ScreenshotCaptureService::captureInteractive()
         }
         setCaptureInProgress(true);
         m_portalBackend->captureInteractive();
-        // Synchronous failure (bus down, portal missing) already reset the flag.
         return;
     }
 #endif
 
     // Non-Wayland: grab every screen, then hand over to the in-app region
     // selection overlay (RegionSelectorWindow) via regionSelectionRequested().
-    clearGrabbedScreens();
+    const auto screens = QGuiApplication::screens();
+    beginRegionSelection(screens.size(), [&screens](int index) {
+        return screens.at(index)->grabWindow(0).toImage();
+    });
+}
 
-    const QList<QScreen*> screens = QGuiApplication::screens();
-    for (QScreen* screen : screens) {
-        if (!screen) {
-            continue;
-        }
-        const QImage image = screen->grabWindow(0).toImage();
-        if (image.isNull()) {
-            continue; // e.g. headless/offscreen platforms
-        }
+void ScreenshotCaptureService::beginRegionSelection(int screenCount, const std::function<QImage(int)>& grabScreen)
+{
+    for (int index = 0; index < screenCount; ++index) {
+        const QImage image = grabScreen(index);
         const ImagePayloadResult preview = ImagePayloadBuilder::buildDataUrl(image, kPreviewMaxWidth, kPreviewJpegQuality);
         if (!preview.ok) {
             continue;
         }
-        m_grabbedImages.append(image);
-        m_previewSizes.append(preview.finalSize);
-        m_previewDataUrls.append(QString::fromLatin1(preview.dataUrl));
+        m_grabbedScreens.append({index, image, preview.finalSize, QString::fromLatin1(preview.dataUrl)});
     }
 
-    if (m_grabbedImages.isEmpty()) {
+    if (m_grabbedScreens.isEmpty()) {
         emit captureFailed(QStringLiteral("Screen capture is not available on this platform"));
         return;
     }
@@ -90,45 +86,41 @@ void ScreenshotCaptureService::captureInteractive()
     emit regionSelectionRequested();
 }
 
-QVariantList ScreenshotCaptureService::grabbedScreenInfos()
+QVariantList ScreenshotCaptureService::grabbedScreenInfos() const
 {
     QVariantList infos;
-    infos.reserve(m_grabbedImages.size());
-    for (int i = 0; i < m_grabbedImages.size(); ++i) {
-        QVariantMap info;
-        info.insert(QStringLiteral("previewWidth"), m_previewSizes.at(i).width());
-        info.insert(QStringLiteral("previewHeight"), m_previewSizes.at(i).height());
-        // Hand the (potentially multi-megabyte) base64 preview over to QML and
-        // drop our copy: the Image source owns it from here on, and the crop
-        // always comes from the original grab.
-        info.insert(QStringLiteral("dataUrl"), m_previewDataUrls.at(i));
+    infos.reserve(m_grabbedScreens.size());
+    for (const auto& screen : m_grabbedScreens) {
+        // QVariant shares the QString payload; repeated reads need no re-encoding.
+        infos.append(QVariantMap{{QStringLiteral("screenIndex"), screen.screenIndex},
+                                 {QStringLiteral("previewWidth"), screen.previewSize.width()},
+                                 {QStringLiteral("previewHeight"), screen.previewSize.height()},
+                                 {QStringLiteral("dataUrl"), screen.dataUrl}});
     }
-    m_previewDataUrls.clear();
     return infos;
 }
 
-void ScreenshotCaptureService::finishRegionSelection(int screenIndex, int x, int y, int width, int height)
+void ScreenshotCaptureService::finishRegionSelection(int captureSlot, int x, int y, int width, int height)
 {
-    if (screenIndex < 0 || screenIndex >= m_grabbedImages.size()) {
+    if (captureSlot < 0 || captureSlot >= m_grabbedScreens.size()) {
         return; // Stale/foreign call; not a user-visible error.
     }
     if (width < 1 || height < 1) {
-        clearGrabbedScreens();
+        m_grabbedScreens.clear();
         setCaptureInProgress(false);
         emit captureCanceled();
         return;
     }
 
-    const QImage original = m_grabbedImages.at(screenIndex);
-    const QSize preview = m_previewSizes.at(screenIndex);
+    const auto& screen = m_grabbedScreens.at(captureSlot);
 
     // Map preview-pixel coordinates back onto the original image (pure
     // helper, unit-tested in tst_screenshotgeometry).
     const QRect bounded = ScreenshotGeometry::mapPreviewRectToOriginal(
-        original.size(), preview, QRect(x, y, width, height));
+        screen.original.size(), screen.previewSize, QRect(x, y, width, height));
 
-    const QImage cropped = bounded.isEmpty() ? QImage() : original.copy(bounded);
-    clearGrabbedScreens();
+    const QImage cropped = bounded.isEmpty() ? QImage() : screen.original.copy(bounded);
+    m_grabbedScreens.clear();
     setCaptureInProgress(false);
 
     if (cropped.isNull()) {
@@ -140,10 +132,10 @@ void ScreenshotCaptureService::finishRegionSelection(int screenIndex, int x, int
 
 void ScreenshotCaptureService::cancelRegionSelection()
 {
-    if (m_grabbedImages.isEmpty()) {
+    if (m_grabbedScreens.isEmpty()) {
         return; // Not in a region-selection session.
     }
-    clearGrabbedScreens();
+    m_grabbedScreens.clear();
     setCaptureInProgress(false);
     emit captureCanceled();
 }
@@ -155,11 +147,4 @@ void ScreenshotCaptureService::setCaptureInProgress(bool inProgress)
     }
     m_captureInProgress = inProgress;
     emit captureInProgressChanged();
-}
-
-void ScreenshotCaptureService::clearGrabbedScreens()
-{
-    m_grabbedImages.clear();
-    m_previewSizes.clear();
-    m_previewDataUrls.clear();
 }

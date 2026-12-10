@@ -5,7 +5,7 @@
 
 #ifdef Q_OS_LINUX
 #include <QDBusConnection>
-#include <QDBusConnectionInterface>
+#include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusPendingCall>
@@ -31,20 +31,6 @@ PortalScreenshotBackend::~PortalScreenshotBackend()
     finishCapture();
 }
 
-bool PortalScreenshotBackend::isAvailable()
-{
-#ifdef Q_OS_LINUX
-    const QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!bus.isConnected()) {
-        return false;
-    }
-    QDBusConnectionInterface* iface = bus.interface();
-    return iface && iface->isServiceRegistered(QStringLiteral("org.freedesktop.portal.Desktop"));
-#else
-    return false;
-#endif
-}
-
 void PortalScreenshotBackend::captureInteractive()
 {
 #ifdef Q_OS_LINUX
@@ -56,10 +42,6 @@ void PortalScreenshotBackend::captureInteractive()
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
         emit captureFailed(QStringLiteral("D-Bus session bus is not available"));
-        return;
-    }
-    if (!isAvailable()) {
-        emit captureFailed(QStringLiteral("xdg-desktop-portal is not available on this system"));
         return;
     }
 
@@ -75,31 +57,43 @@ void PortalScreenshotBackend::captureInteractive()
     const QString requestPath = QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2")
         .arg(senderPath, token);
 
-    bus.connect(QStringLiteral("org.freedesktop.portal.Desktop"), requestPath,
-                QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
-                this, SLOT(onPortalResponse(uint,QVariantMap)));
+    if (!bus.connect(QStringLiteral("org.freedesktop.portal.Desktop"), requestPath,
+                     QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
+                     this, SLOT(onPortalResponse(uint,QVariantMap,QDBusMessage)))) {
+        emit captureFailed(QStringLiteral("Portal screenshot call failed: %1").arg(bus.lastError().message()));
+        return;
+    }
+    m_requestPath = requestPath;
 
     QVariantMap options;
     options.insert(QStringLiteral("handle_token"), token);
     // interactive=true lets the user pick a region/window in the system UI.
     options.insert(QStringLiteral("interactive"), true);
 
-    const QDBusMessage call = QDBusMessage::createMethodCall(
+    // Send to the well-known name even if unowned: D-Bus activates an installed portal.
+    QDBusMessage message = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.portal.Desktop"),
         QStringLiteral("/org/freedesktop/portal/desktop"),
         QStringLiteral("org.freedesktop.portal.Screenshot"),
         QStringLiteral("Screenshot"));
-    QDBusMessage message = call;
     message.setArguments({QString(), options});
 
     QDBusPendingCallWatcher* watcher = new QDBusPendingCallWatcher(bus.asyncCall(message), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
             [this, requestPath](QDBusPendingCallWatcher* self) {
         self->deleteLater();
+        // Response (or timeout) may already have completed this capture, and
+        // the user may even have started another one while the reply was pending.
+        if (m_requestPath != requestPath) {
+            return;
+        }
         const QDBusPendingReply<QDBusObjectPath> reply = *self;
         if (reply.isError()) {
             finishCapture();
-            emit captureFailed(QStringLiteral("Portal screenshot call failed: %1").arg(reply.error().message()));
+            const auto error = reply.error();
+            emit captureFailed(error.type() == QDBusError::ServiceUnknown
+                ? QStringLiteral("xdg-desktop-portal is not available on this system")
+                : QStringLiteral("Portal screenshot call failed: %1").arg(error.message()));
             return;
         }
         // The portal may route the response through a different handle than
@@ -109,12 +103,17 @@ void PortalScreenshotBackend::captureInteractive()
             QDBusConnection bus = QDBusConnection::sessionBus();
             bus.disconnect(QStringLiteral("org.freedesktop.portal.Desktop"), requestPath,
                            QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
-                           this, SLOT(onPortalResponse(uint,QVariantMap)));
-            bus.connect(QStringLiteral("org.freedesktop.portal.Desktop"), actualPath,
-                        QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
-                        this, SLOT(onPortalResponse(uint,QVariantMap)));
+                           this, SLOT(onPortalResponse(uint,QVariantMap,QDBusMessage)));
+            m_requestPath.clear();
+            if (!bus.connect(QStringLiteral("org.freedesktop.portal.Desktop"), actualPath,
+                             QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
+                             this, SLOT(onPortalResponse(uint,QVariantMap,QDBusMessage)))) {
+                finishCapture();
+                emit captureFailed(QStringLiteral("Portal screenshot call failed: %1").arg(bus.lastError().message()));
+                return;
+            }
+            m_requestPath = actualPath;
         }
-        m_requestPath = actualPath;
     });
 
     if (!m_timeoutTimer) {
@@ -131,9 +130,12 @@ void PortalScreenshotBackend::captureInteractive()
 #endif
 }
 
-void PortalScreenshotBackend::onPortalResponse(uint response, const QVariantMap& results)
-{
 #ifdef Q_OS_LINUX
+void PortalScreenshotBackend::onPortalResponse(uint response, const QVariantMap& results, const QDBusMessage& message)
+{
+    if (message.path() != m_requestPath) {
+        return; // A response queued before its subscription was removed.
+    }
     // response: 0 = success, 1 = user canceled, 2 = other error.
     if (response == 1) {
         finishCapture();
@@ -157,11 +159,8 @@ void PortalScreenshotBackend::onPortalResponse(uint response, const QVariantMap&
 
     finishCapture();
     emit imageCaptured(image);
-#else
-    Q_UNUSED(response);
-    Q_UNUSED(results);
-#endif
 }
+#endif
 
 void PortalScreenshotBackend::finishCapture()
 {
@@ -170,7 +169,7 @@ void PortalScreenshotBackend::finishCapture()
         QDBusConnection::sessionBus().disconnect(
             QStringLiteral("org.freedesktop.portal.Desktop"), m_requestPath,
             QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
-            this, SLOT(onPortalResponse(uint,QVariantMap)));
+            this, SLOT(onPortalResponse(uint,QVariantMap,QDBusMessage)));
         m_requestPath.clear();
     }
 #endif

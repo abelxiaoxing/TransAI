@@ -4,6 +4,9 @@
 #include <QImage>
 #include <QObject>
 #include <QString>
+#ifdef Q_OS_LINUX
+#include <QDBusMessage>
+#endif
 
 class QTimer;
 
@@ -27,10 +30,6 @@ public:
     explicit PortalScreenshotBackend(QObject* parent = nullptr);
     ~PortalScreenshotBackend() override;
 
-    // True when a session bus exists and the portal service is registered.
-    // Cheap enough to call on every capture; result is not cached.
-    static bool isAvailable();
-
     void captureInteractive();
 
 signals:
@@ -38,10 +37,12 @@ signals:
     void captureCanceled();
     void captureFailed(QString reason);
 
+#ifdef Q_OS_LINUX
 private slots:
     // Connected (string-based, per request path) to the portal Request
     // Response signal for the current call.
-    void onPortalResponse(uint response, const QVariantMap& results);
+    void onPortalResponse(uint response, const QVariantMap& results, const QDBusMessage& message);
+#endif
 
 private:
     void finishCapture();   // disconnect signal + stop timeout, reset state
