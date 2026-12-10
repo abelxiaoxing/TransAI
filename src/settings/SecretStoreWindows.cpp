@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <optional>
 
 #include <windows.h>
 #include <dpapi.h>
@@ -31,13 +32,26 @@ QString blobFilePath()
     return dir.filePath(QStringLiteral("secrets.dat"));
 }
 
-QJsonObject readBlobs(const QString& path)
+std::optional<QJsonObject> readBlobs(const QString& path)
 {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
+    if (path.isEmpty()) {
+        return std::nullopt;
     }
-    return QJsonDocument::fromJson(file.readAll()).object();
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (GetFileAttributesW(reinterpret_cast<LPCWSTR>(path.utf16())) == INVALID_FILE_ATTRIBUTES) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+                return QJsonObject{};
+            }
+        }
+        return std::nullopt;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (file.error() != QFileDevice::NoError || !doc.isObject()) {
+        return std::nullopt;
+    }
+    return doc.object();
 }
 
 bool writeBlobs(const QString& path, const QJsonObject& blobs)
@@ -53,15 +67,16 @@ bool writeBlobs(const QString& path, const QJsonObject& blobs)
 class DpapiSecretStore : public SecretStore
 {
 public:
-    // DPAPI is part of Windows and always usable.
-    bool isAvailable() override { return !blobFilePath().isEmpty(); }
-
-    QString read(const QString& key) override
+    ReadResult read(const QString& key) override
     {
-        const QString encoded = readBlobs(blobFilePath()).value(key).toString();
-        if (encoded.isEmpty()) {
-            return QString();
+        const auto blobs = readBlobs(blobFilePath());
+        if (!blobs) {
+            return {Status::Error};
         }
+        if (!blobs->contains(key)) {
+            return {Status::Absent};
+        }
+        const QString encoded = blobs->value(key).toString();
         DATA_BLOB input{ 0, nullptr };
         // Non-const QByteArray::data() yields char*; DPAPI does not modify
         // the input despite the non-const signature.
@@ -71,12 +86,12 @@ public:
         DATA_BLOB output{ 0, nullptr };
         if (!CryptUnprotectData(&input, nullptr, nullptr, nullptr, nullptr, 0, &output)) {
             qWarning() << "SecretStore: CryptUnprotectData failed, error" << GetLastError();
-            return QString();
+            return {Status::Error};
         }
         const QString result = QString::fromUtf8(reinterpret_cast<char*>(output.pbData),
                                                  static_cast<int>(output.cbData));
         LocalFree(output.pbData);
-        return result;
+        return {Status::Present, result};
     }
 
     bool write(const QString& key, const QString& value) override
@@ -93,19 +108,25 @@ public:
                                               static_cast<int>(output.cbData)).toBase64();
         LocalFree(output.pbData);
 
-        QJsonObject blobs = readBlobs(blobFilePath());
-        blobs.insert(key, QString::fromLatin1(encoded));
-        return writeBlobs(blobFilePath(), blobs);
+        auto blobs = readBlobs(blobFilePath());
+        if (!blobs) {
+            return false;
+        }
+        blobs->insert(key, QString::fromLatin1(encoded));
+        return writeBlobs(blobFilePath(), *blobs);
     }
 
     bool remove(const QString& key) override
     {
-        QJsonObject blobs = readBlobs(blobFilePath());
-        if (!blobs.contains(key)) {
+        auto blobs = readBlobs(blobFilePath());
+        if (!blobs) {
+            return false;
+        }
+        if (!blobs->contains(key)) {
             return true;
         }
-        blobs.remove(key);
-        return writeBlobs(blobFilePath(), blobs);
+        blobs->remove(key);
+        return writeBlobs(blobFilePath(), *blobs);
     }
 };
 

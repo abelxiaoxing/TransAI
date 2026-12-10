@@ -22,35 +22,37 @@ NSDictionary* baseQuery(const QString& key)
 class MacKeychainStore : public SecretStore
 {
 public:
-    // The Keychain is always present on macOS.
-    bool isAvailable() override { return true; }
-
-    QString read(const QString& key) override
+    ReadResult read(const QString& key) override
     {
         NSMutableDictionary* query = [baseQuery(key) mutableCopy];
         query[(__bridge id)kSecReturnData] = @YES;
         CFTypeRef result = nullptr;
         const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
         if (status == errSecItemNotFound) {
-            return QString();
+            return {Status::Absent};
         }
         if (status != errSecSuccess) {
             qWarning() << "SecretStore read failed, OSStatus:" << status;
-            return QString();
+            return {Status::Error};
         }
         NSData* data = (__bridge_transfer NSData*)result;
-        return QString::fromUtf8(static_cast<const char*>(data.bytes),
-                                 static_cast<int>(data.length));
+        return {Status::Present, QString::fromUtf8(static_cast<const char*>(data.bytes),
+                                                   static_cast<qsizetype>(data.length))};
     }
 
     bool write(const QString& key, const QString& value) override
     {
-        // Replace-or-insert: delete first (updating requires item attributes
-        // matching; delete+add is simpler and atomic enough here).
-        SecItemDelete((__bridge CFDictionaryRef)baseQuery(key));
-        NSMutableDictionary* item = [baseQuery(key) mutableCopy];
-        item[(__bridge id)kSecValueData] = [value.toNSString() dataUsingEncoding:NSUTF8StringEncoding];
-        const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
+        NSDictionary* query = baseQuery(key);
+        NSDictionary* attributes = @{
+            (__bridge id)kSecValueData: [value.toNSString() dataUsingEncoding:NSUTF8StringEncoding]
+        };
+        OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
+                                        (__bridge CFDictionaryRef)attributes);
+        if (status == errSecItemNotFound) {
+            NSMutableDictionary* item = [query mutableCopy];
+            [item addEntriesFromDictionary:attributes];
+            status = SecItemAdd((__bridge CFDictionaryRef)item, nullptr);
+        }
         if (status != errSecSuccess) {
             qWarning() << "SecretStore write failed, OSStatus:" << status;
         }

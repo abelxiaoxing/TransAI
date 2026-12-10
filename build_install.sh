@@ -111,15 +111,13 @@ echo "============================================="
 #    TRANSAI_SKIP_OCR_MODELS=1。
 if [ "${TRANSAI_SKIP_OCR_MODELS:-0}" = "1" ]; then
     echo "[0/4] 已按 TRANSAI_SKIP_OCR_MODELS=1 跳过内置 OCR 模型"
-elif [ ! -f "res/ocr/models/ch_PP-OCRv3_det_infer.param" ]; then
-    echo "[0/4] 未找到内置 OCR 模型，正在下载..."
+else
+    echo "[0/4] 正在验证内置 OCR 模型，缺失或损坏时重新下载..."
     if ! ./scripts/fetch_ocr_models.sh; then
         echo "错误: 内置 OCR 模型下载失败。请检查网络后重试，或设置" >&2
         echo "      TRANSAI_SKIP_OCR_MODELS=1 安装不含 OCR 的版本。" >&2
         exit 1
     fi
-else
-    echo "[0/4] 已找到内置 OCR 模型"
 fi
 
 # 1. 清理 build 目录，避免沿用旧的 /usr/local 安装前缀
@@ -137,6 +135,7 @@ cmake -S . -B "$BUILD_DIR" \
     -D CMAKE_BUILD_TYPE=Release \
     -D CMAKE_INSTALL_PREFIX="$INSTALL_PREFIX" \
     -D CMAKE_PREFIX_PATH="$QT_PATH" \
+    -D TRANSAI_SKIP_OCR_MODELS="${TRANSAI_SKIP_OCR_MODELS:-0}" \
     -D QT_DEFAULT_MAJOR_VERSION=6 \
     -D CMAKE_INSTALL_RPATH="\$ORIGIN/../lib;$QT_PATH/lib" \
     -D CMAKE_INSTALL_RPATH_USE_LINK_PATH=TRUE

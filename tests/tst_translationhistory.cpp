@@ -1,5 +1,9 @@
 #include <QtTest>
 
+#include <QDir>
+#include <QFile>
+#include <QScopeGuard>
+#include <QStandardPaths>
 #include "app/TranslationHistory.h"
 
 // Round-trip and capacity tests for TranslationHistory, isolated through
@@ -15,6 +19,7 @@ private slots:
     void blankResultsIgnored();
     void capacityCapped();
     void clearEmpties();
+    void failedClearKeepsEntries();
     void screenshotEntriesHaveEmptySource();
     void findCachedResultMatchesIdenticalRequest();
 };
@@ -74,11 +79,38 @@ void TestTranslationHistory::clearEmpties()
 {
     TranslationHistory history;
     history.addEntry(QStringLiteral("text"), QStringLiteral("a"), QStringLiteral("b"), QString());
-    history.clear();
+    QVERIFY(history.clear());
     QCOMPARE(history.entries().size(), 0);
 
     TranslationHistory reloaded;
     QCOMPARE(reloaded.entries().size(), 0);
+}
+
+void TestTranslationHistory::failedClearKeepsEntries()
+{
+    TranslationHistory history;
+    QVERIFY(history.clear());
+    history.addEntry("text", "private", "translation", "English");
+    const QString path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation))
+                             .filePath("translation-history.json");
+    const QString kept = path + ".kept";
+    QVERIFY(QFile::rename(path, kept));
+    const auto restoreFile = qScopeGuard([&] {
+        QDir().rmdir(path);
+        if (QFile::exists(kept)) QFile::rename(kept, path);
+        history.clear();
+    });
+    // An existing directory cannot be replaced by QSaveFile, even as root.
+    QVERIFY(QDir().mkdir(path));
+    QSignalSpy changed(&history, &TranslationHistory::entriesChanged);
+    QVERIFY(!history.clear());
+    QCOMPARE(changed.count(), 0);
+    QCOMPARE(history.findCachedResult("private", "English"), QStringLiteral("translation"));
+    QVERIFY(QDir().rmdir(path));
+    QVERIFY(QFile::rename(kept, path));
+    QCOMPARE(TranslationHistory().findCachedResult("private", "English"), QStringLiteral("translation"));
+    QVERIFY(history.clear());
+    QVERIFY(TranslationHistory().entries().isEmpty());
 }
 
 void TestTranslationHistory::screenshotEntriesHaveEmptySource()

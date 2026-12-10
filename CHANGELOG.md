@@ -10,8 +10,10 @@ First tagged version. Development happened in two larger batches (phase 5 and
 phase 6 in `docs/`); what users get:
 
 ### Translation
-- Selection translation on **X11** (simulated copy with clipboard restore) and
-  **Wayland** (`wl-paste --primary`, with a Qt primary-selection fallback).
+- Selection translation reads the X11/Wayland primary selection, Windows UI
+  Automation or macOS Accessibility. It never copies over the regular clipboard
+  or sends unrelated clipboard updates. Controls without a selection report an
+  error; macOS may require Accessibility permission.
 - **Global hotkeys** for selection and screenshot translation (X11/Windows/
   macOS). A chord can only own one action: a duplicate binding is refused with
   an explanation instead of silently firing both. On Wayland the manager is
@@ -22,6 +24,7 @@ phase 6 in `docs/`); what users get:
   otherwise OCR. The input panel always shows what is being translated: the
   recognized text on the OCR path, and the screenshot itself (with a “Screenshot
   image” badge, click to go back to typing) on the vision path.
+  Pressing Translate while that image is visible translates the same image again.
 - **Bundled OCR**: PP-OCRv3 detection + recognition run in-process on ncnn, so
   OCR works without installing tesseract. Traditional fallback: the tesseract
   CLI when the app is built without the bundled backend. Recognition is
@@ -39,10 +42,16 @@ phase 6 in `docs/`); what users get:
 - **History with cache reuse**: every successful translation is stored (newest
   first, capped at 100). Repeating a request fills the panel from history and
   says "From history"; pressing Translate again forces a fresh translation.
+  Switching to a cached result cancels the previous translation. Truncated or
+  filtered replies remain readable, are marked incomplete, and are never cached.
+  If clearing history fails, the entries remain visible so deletion can be retried.
 - **Automatic thinking suppression** (DeepSeek/Qwen/Ollama/OpenAI), including a
   transparent retry when an endpoint rejects the vendor parameter.
 - **API keys in the OS keychain** where available (libsecret, macOS Keychain,
   Windows DPAPI); plaintext config files are migrated one-way and kept chmod 600.
+  Credentials are bound to the API origin; changing hosts, ports or protocols
+  does not send the old key to the new endpoint. An unavailable keychain no longer
+  turns an unrelated settings save into deletion of a credential.
 
 ### Window and UI
 - Single instance: a second launch forwards its command (translate selection /

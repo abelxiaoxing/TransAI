@@ -1,7 +1,7 @@
 # AGENTS.md - TransAI Project Guide
 
 ## Project Overview
-TransAI is a cross-platform AI-powered translation application built with Qt6 and QML. It features global hotkey support, system tray integration, single-instance command forwarding, and selection translation on X11 (simulated copy) and Wayland (primary selection).
+TransAI is a cross-platform Qt6/QML translation application with global hotkeys, tray integration, single-instance command forwarding, and read-only native selection capture.
 
 ## Build Commands
 
@@ -9,7 +9,7 @@ TransAI is a cross-platform AI-powered translation application built with Qt6 an
 - Qt 6.9+ (tested with 6.11), with Quick + Network + DBus (DBus is Linux-only, for portal screenshots). The bundled OCR backend also needs a compiler with OpenMP support (gcc/clang/MinGW ship it; `libgomp` is the runtime on Linux/MinGW, `vcomp140.dll` on MSVC)
 - CMake 3.16+
 - C++17 compatible compiler
-- X11 + XTest development libraries (Linux)
+- X11 development libraries (Linux)
 
 ### Build Process
 ```bash
@@ -26,7 +26,7 @@ make -j$(nproc)
 ```
 
 ### Platform-Specific Setup
-- **Linux**: Requires X11 and XTest (`pkg-config xtst`); software rendering backend by default (override with `QT_QUICK_BACKEND` env var before launch)
+- **Linux**: Requires X11; software rendering backend by default (override with `QT_QUICK_BACKEND` before launch). Xvfb exercises external X11 selection in tests.
 - **Windows**: Uses MinGW or MSVC toolchain (`scripts/windows-*.ps1`)
 - **macOS**: Requires macOS SDK and ApplicationServices framework
 
@@ -48,7 +48,7 @@ src/
 │   ├── ShortcutConflict.h          # Header-only "one chord = one action" arbitration (unit-tested)
 │   ├── GlobalClickMonitor.*        # Passive evdev BTN_LEFT observer for click-outside-to-hide on Wayland (context property; needs /dev/input read access)
 │   ├── SelectionTextProvider.*     # Selected-text extraction per platform (QML type)
-│   └── ClipboardGuard.*            # Save/restore clipboard around simulated copy
+│   └── FocusedSelection*           # Windows UI Automation / macOS Accessibility selected text
 ├── providers/
 │   ├── ProviderDefaults.h          # Shared provider defaults (server URLs, api-key check)
 │   ├── ApiError.h                  # Shared OpenAI-style error-payload message extraction
@@ -108,14 +108,14 @@ scripts/                            # Windows build/publish scripts
 - **Header Guards**: `#ifndef CLASSNAME_H` / `#define CLASSNAME_H`
 - **QML Integration**: `qmlRegisterType<T>("TransAI", 1, 0, "TypeName")` in main.cpp
 - **Properties**: `Q_PROPERTY_AUTO(TYPE, member)` macro from `src/PropertyMacros.h` (const getter, const-ref setter)
-- **Services**: QML-instantiated types expose signals (`translationStarted/Finished/Failed/Stopped`)
+- **Services**: QML-instantiated types expose translationStarted and terminal Finished / Incomplete / Failed / Stopped signals.
 - **Request APIs**: explicit Q_INVOKABLE parameters (e.g. `TranslationService.translate(text, targetLanguage, provider, apiServer, apiKey, model)`) — QVariantMap request bags were removed so arity/type mistakes surface at the call site
 
 ### QML Patterns
 - **Theme Colors**: Single source of truth is the `ThemeColors` singleton (qml/ThemeColors.qml). Views alias needed tokens as readonly properties; do not hardcode palette hex values.
 - **Shared chrome**: Page backgrounds come from `AppBackground`; settings-page dropdowns use `ThemedComboBox`; settings sections are built from `qml/settings/` (SectionCard/SettingsRow + per-domain Section). Extend those components instead of copying their styles. Every card body row goes through `SettingsRow` (uppercase left label + control column aligned at `fieldColumnX`); card headers carry only the title, so a new setting is a `SettingsRow`, never a `headerData` slot.
 - **Declarative state**: Avoid imperative assignments that break bindings (e.g. opacity driven by MouseArea state must stay a binding).
-- **Main-view sessions**: `AppView` owns one result panel shared by text/vision/OCR; both services forward their signals into `beginSession()` / `updateResultText()` / `showServiceError()` / `finishSession()`. Streamed text is coalesced into a 50ms flush (`pendingResultText`) instead of one TextEdit relayout per SSE chunk, and the history entry is built from the request snapshot (`requestSourceText`/`requestTargetLanguage`), never from the live input field. **The input panel always shows what is being translated**: only the OCR leg writes text into it (`inputArea.text = <recognized text>`), while a **vision** session has no text source and therefore shows the screenshot itself — `screenshotPreview.publish(image)` (context property `ScreenshotPreviewProvider.h`: a `ScreenshotPreviewStore` + a `QQuickImageProvider` serving `image://transai-screenshot/<id>`, sized to the panel, never cached because QML caches by URL) fills `screenshotPreviewUrl`, the text editor is hidden (not cleared, so a draft survives) and a "Screenshot image" badge names it; clicking the preview returns to text editing. Before that, a vision session left the previous draft visible, i.e. the top of the window showed text unrelated to the translation below it. Any session with a real text source (text translation, OCR, history restore) clears both `imageOnlySession` and `screenshotPreviewUrl`.
+- **Main-view sessions**: `AppView` invalidates the active request before cancelling its producers. The result panel listens only to the new request's service. Only full success writes the immutable source/target snapshot to history; cached and incomplete sessions have no active producer. Stream updates are coalesced at 50 ms. In vision mode the input shows the screenshot and both Translate and its shortcut resubmit the original image; clicking the preview returns to the preserved text draft.
 - **Repeated-request cache**: the history *is* the cache. `AppView.reuseCachedTranslation()` asks `TranslationHistory::findCachedResult(source, targetLanguage)` (source compared after trimming) before sending anything, and fills the panel from the stored answer without a network request — nothing extra is stored and no duplicate entry is written on a hit; only the text and OCR legs use it, images have no comparable key. History recording is unconditional (no settings switch): every successful translation is stored, the file survives restarts, and the only way to wipe it is the Clear button in the main-view history popup (which also disables the cache). A hit marks `cacheHitKey`, so the status pill reads "From history" and pressing Translate again on that same request is an explicit retranslation (cache bypassed once, fresh answer then replaces the cached entry).
 - **Errors**: C++ services map network failures through `NetworkErrorMapper` so model detection and translation share the same wording; server payload messages still win.
 - **Accessibility**: icon-only / text-as-button controls carry `Accessible.role` + `Accessible.name` (and `onPressAction` where meaningful).
@@ -129,10 +129,7 @@ scripts/                            # Windows build/publish scripts
 - Release packaging requires the bundled OCR models: `scripts/windows-*-publish.ps1`
   throw and `build_install.sh` exits when `res/ocr/models` is incomplete (run
   `scripts/fetch_ocr_models.sh` first; `TRANSAI_SKIP_OCR_MODELS=1` opts out on
-  purpose). Shipping an OCR-less artifact silently is the failure mode this
-  guards against. The file list and the check live in `scripts/ocr-models.ps1`
-  (`Assert-OcrModelsPresent` / `Copy-OcrModelsTo`), dot-sourced by both publish
-  scripts, and are covered by the `packaging-dryrun` CI job
+  purpose). The fetch script and CMake installer use `scripts/verify-ocr-models.cmake` to verify all five digests. Windows uses `scripts/ocr-models.ps1` (`Assert-OcrModelsPresent` / `Copy-OcrModelsTo`), covered by the `packaging-dryrun` CI job
   (`workflow_dispatch` only: stubbed build output, Qt runtime and windeployqt,
   so it tests the guard rather than Qt deployment). A dispatch runs that job
   alone — the four build jobs are gated to push/PR
@@ -141,15 +138,15 @@ scripts/                            # Windows build/publish scripts
   person running an install by hand
 - Location: `QStandardPaths::AppConfigLocation` (`~/.config/TransAI/config.json` on Linux)
 - Format: JSON with `configVersion`; per-provider keys (`openaiApiServer/openaiApiKey/openaiModel`, `ollamaApiServer/ollamaModel`) plus active `provider`, `shortCut`, `displayLanguage` (`en` / `zh-CN`; absent/empty falls back to the system UI language), the main-view preference (`targetLanguage` — empty = not set), screenshot-translation keys (`screenshotShortCut`, `screenshotTranslateMode` = `auto`|`vision`|`ocr`, `screenshotVisionModel` (empty = follow current model), `screenshotMaxImageWidth` = 1600, `screenshotJpegQuality` = 85), and window geometry (`windowWidth/windowHeight`; 0 = not set; clamped to bounds shared with QML through `Setting`'s CONSTANT geometry properties). Migrations: `configVersion < 2` configs have their legacy top-level `apiKey/apiServer/model` lifted into the per-provider keys by `migrateLegacyConfig()` (older keys are left on disk for downgrades), a newer `configVersion` only logs a warning, and the removed `thinkingMode` / `historyEnabled` / `clearHistoryOnExit` keys are dropped on the next save (history is always recorded now and never wiped on quit)
-- API key secure storage: when an OS keychain backend is available (`SecretStore` — libsecret on Linux when compiled with it, Keychain on macOS, DPAPI on Windows), `openaiApiKey` lives there instead of the file; the config then carries an empty `openaiApiKey` plus the marker `openaiApiKeyInSecretStore: true`. The key is trimmed, migrated from plaintext one-way and verified by read-back; any backend failure keeps the legacy plaintext behavior (the file is chmod 600 on Unix). The keychain is only touched when the key actually changed (`m_lastStoredApiKey`), because `updateConfig()` runs on every settings edit; `Setting.apiKeyStoredSecurely` surfaces the current state in the settings card
+- API keys belong to an HTTP(S) origin, not to the editable URL field. The OS store (libsecret, Keychain or DPAPI) is preferred; read failure is distinct from absence or explicit clearing. A failed rotation/clear must not revive an older stored key on the next launch. Plaintext fallback files are owner-only on Unix.
 
 ### Single-Instance & Selection Translation
-- `TransAI --translate-selection` / `--translate-screenshot` / `--background` / plain launch: command forwarded over a local socket (`$XDG_RUNTIME_DIR/transai-command`) to the running instance; first instance becomes the server. `ApplicationCommandServer::start()` refuses to take a socket that still answers (some Qt versions let `listen()` silently rebind an existing path) and only removes a socket file once a connection attempt proved no live instance owns it
+- `TransAI --translate-selection` / `--translate-screenshot` / `--background` / plain launch: `ApplicationCommandServer::startOrForward()` elects one listener under a per-user lock, forwards to an existing listener, and reclaims stale endpoints only under that lock.
 - Wayland: QHotkey is disabled; users bind their own desktop hotkey to `TransAI --translate-selection` / `--translate-screenshot`
-- X11: selection read via simulated Ctrl+C with clipboard guard; Wayland: `wl-paste --primary` with Qt primary-selection fallback
+- X11: read PRIMARY; Wayland: `wl-paste --primary` with Qt primary-selection fallback. Windows reads UI Automation's focused TextPattern; macOS reads Accessibility's selected text. Never use a regular clipboard write as evidence of a selection.
 
 ### Screenshot Translation (multimodal + OCR)
-- Flow: trigger (tray/hotkey/CLI) → hide window → `ScreenshotCaptureService` → routed by `screenshotTranslateMode`: the vision path (`VisionTranslationService`) streams into the shared result panel; the OCR path (`OcrEngine` → `TranslationService` with mode forced to Translate) recognizes text first, shows it in the input panel, then streams the translation. The OCR branch stores the recognized text as the session's source, so the history entry keeps both the `[Screenshot]` marker and the text. Text/vision/OCR sessions abort each other so exactly one owns the panel (`ocrBusy` keeps the status pill honest during recognition, and a 20 s `ocrWatchdogTimer` fails the session if the backend never answers)
+- Trigger → hide window → capture → vision or OCR. OCR displays the recognized text, then translates with the captured target language and records a screenshot history entry with that text. A 20 s watchdog bounds the recognition phase. Vision keeps the original image available for retry until the preview is dismissed.
 - Mode routing (`AppView.effectiveScreenshotMode()`): explicit `vision`/`ocr` win; `auto` = vision when the effective screenshot model looks vision-capable, else OCR when an engine is available, else vision (which then surfaces the vision-unsupported guidance)
 - OCR backends (`src/ocr/`): **bundled RapidOCR** (PP-OCRv3 mobile det+rec on ncnn, in-process, ~13 MB of models fetched by `scripts/fetch_ocr_models.sh` into the git-ignored `res/ocr/models/`) is the default on Linux/Windows; the tesseract CLI backend remains only as a build-time fallback (`-DTRANSAI_BUNDLED_OCR=OFF`); macOS uses the Vision framework (`VNRecognizeTextRequest`, zh-Hans+en). QML always sees a valid `ocrEngine` context property. See `docs/phase-6-bundled-ocr.md` for the pipeline, the size/speed profiles and the known limitations (axis-aligned boxes only, no angle classifier)
 - OCR speed hinges on **OpenMP**: ncnn parallelises each kernel with `#pragma omp parallel for num_threads(opt.num_threads)` and this ncnn version has no fallback thread pool, so `NCNN_OPENMP=OFF` silently serialises the whole pipeline (measured: thread count made zero difference, 12-line 1080p screenshot took 2.8 s instead of 0.55 s). `CMakeLists.txt` now auto-enables it via `find_package(OpenMP)` and warns when missing; `RapidOcrEngine` caps `opt.num_threads` at 4 (`clamp(idealThreadCount, 1, 4)`, hyperthreads measure slower) and logs the value in `bundled OCR ready: ... threads: N`. The Windows publish scripts copy `libgomp-1.dll`/`vcomp140.dll` only when the built exe imports it (`Test-BinaryImportsDll` in `scripts/release-assets.ps1`)
@@ -160,7 +157,7 @@ scripts/                            # Windows build/publish scripts
 ### API Communication
 - **Streaming**: SSE parsing with cross-chunk buffering; `[DONE]` handling; raw-JSON fallback for error bodies
 - **Timeouts**: 30s inactivity (transfer timeout, resets while data streams) plus a 5-minute overall cap per request, both in `StreamingChatClient`; the overall-timeout abort deliberately keeps the reply connected so the finished handler emits `translationFailed` (a user `abort()` disconnects first and emits `translationStopped` — the two paths never mix); 15s for model detection
-- **Error model**: one terminal signal per request (`translationFinished` / `translationFailed` / `translationStopped`)
+- **Error model**: one terminal outcome per request. `translationIncomplete(partial, reason)` keeps truncated/filtered text visible without caching it; other outcomes are Finished, Failed or Stopped.
 - **Thinking suppression**: fully automatic (no user setting), three layers — `ThinkingPolicyBuilder` derives vendor params from provider/host/model id (DeepSeek `thinking.type`, Qwen `enable_thinking`, Ollama `think`, OpenAI `reasoning_effort`) plus `/no_think` and direct-answer prompt hints; `StreamingChatClient` transparently retries once without the params when the endpoint rejects them (subclasses supply a prebuilt `bodyWithoutThinking` in `PendingRequest`); `StreamParser` strips residual `<think>`-style blocks from the streamed content
 
 ## Important Gotchas
@@ -209,8 +206,7 @@ scripts/                            # Windows build/publish scripts
   cmake -D CMAKE_BUILD_TYPE=Release -D CMAKE_PREFIX_PATH="$QT_PATH" ..
   ctest --test-dir build --output-on-failure
   ```
-- QML component tests are not automated yet; the headless smoke test is the
-  guard that the whole QML tree instantiates. Other UI behavior stays manual
+- `tst_appflows` drives the actual Qt Quick views against loopback endpoints (cache takeover, image retry, incomplete replies, failed history deletion and credential isolation). The headless smoke test also instantiates the whole application.
 - Smoke test without a display:
   ```bash
   QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ./build/TransAI --background

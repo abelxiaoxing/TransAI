@@ -8,41 +8,16 @@ Item {
     property alias inputText: inputArea.text
     property bool inputHasFocus: inputArea.textedit.activeFocus
     property bool resultHasFocus: result.textedit.activeFocus
-    property bool stopped: false
-    property bool selectionUnavailable: false
-    // Raw (English) app-generated error currently shown in the result panel,
-    // kept so a live UI-language switch can re-translate it (the display
-    // points assign localized text imperatively, which breaks bindings).
+    enum Phase { Ready, Recognizing, Translating, Cached, Stopped, Failed, NoSelection, Incomplete }
+    property int phase: AppView.Ready
     property string lastRawError: ""
-    property bool errorDisplayed: false
-    // Screenshot (vision) session state. Exactly one session owns the result
-    // panel at a time: starting either path aborts the other service first.
-    property bool screenshotSession: false
-    // OCR leg of a screenshot session is in flight (tesseract/Vision running).
-    property bool ocrBusy: false
-    // Safety net for the OCR leg: the backend is a worker thread that cannot be
-    // interrupted, so an engine that never answers (crashed worker, or a
-    // QML/C++ signature mismatch that makes the call a no-op) used to leave the
-    // status pill on "Recognizing text..." until the user pressed Stop. Bounded
-    // at 20 s — a full-HD screenshot with a hundred lines needs ~4 s.
-    onOcrBusyChanged: ocrBusy ? ocrWatchdogTimer.start() : ocrWatchdogTimer.stop()
-    // The panels currently hold an image-only (vision) screenshot session. That
-    // path has no text source, so the input panel shows the screenshot itself
-    // (`screenshotPreviewUrl`) instead of leaving a leftover draft there, plus a
-    // badge naming it. Cleared by any session that does have a text source.
-    property bool imageOnlySession: false
-    // image:// URL of the screenshot a vision session is translating. When set,
-    // the input panel shows it instead of the text editor: the top of the window
-    // must show *what is being translated*, and for a vision request that is an
-    // image. Clicking it returns to text editing with the draft intact.
-    property string screenshotPreviewUrl: ""
-    // Set when the capture itself failed before any request was sent.
-    property bool screenshotFailed: false
-    // Request snapshot: captured when a translation starts, so the history
-    // entry and any follow-up action describe what was actually sent — even if
-    // the user edits the input field while the answer is still streaming.
-    property string requestSourceText: ""
-    property string requestTargetLanguage: ""
+    // A fresh object is the request ID. Its source, target and owner never
+    // change, even if the input or settings change while the reply streams.
+    property var activeRequest: null
+    // A direct QML property retains the original QImage across event turns.
+    // A QImage nested in a JS object is released by QML after the handler.
+    property var preview: null
+    readonly property string screenshotPreviewUrl: preview ? screenshotPreview.publish(preview).toString() : ""
     // Pending streamed text for the throttled result-panel refresh. A TextEdit
     // relayout (plus scroll-to-bottom) per SSE chunk is measurably wasteful on
     // long answers, so chunks are coalesced into ~20 updates/second.
@@ -53,19 +28,17 @@ Item {
     // again on the same request forces a real translation.
     property string cacheHitKey: ""
 
-    // Derived view state: exactly one write-path per flag (translation
-    // lifecycle signals below), everything else is a binding so the final
-    // status never depends on signal-delivery order.
-    readonly property bool statusBusy: translationService.isRequesting || visionService.isRequesting || root.ocrBusy
-    readonly property string activeError: screenshotSession ? visionService.responseError : translationService.responseError
+    readonly property bool statusBusy: phase === AppView.Recognizing || phase === AppView.Translating
     readonly property string statusText: {
-        if (selectionUnavailable) return I18n.t("Selection unavailable")
-        if (root.ocrBusy) return I18n.t("Recognizing text...")
-        if (statusBusy) return I18n.t("Translating...")
-        if (screenshotSession && screenshotFailed) return I18n.t("Error")
-        if (activeError !== "") return I18n.t("Error")
-        if (stopped) return I18n.t("Stopped")
-        if (root.cacheHitKey !== "") return I18n.t("From history")
+        switch (phase) {
+        case AppView.NoSelection: return I18n.t("Selection unavailable")
+        case AppView.Recognizing: return I18n.t("Recognizing text...")
+        case AppView.Translating: return I18n.t("Translating...")
+        case AppView.Failed: return I18n.t("Error")
+        case AppView.Incomplete: return I18n.t("Incomplete")
+        case AppView.Stopped: return I18n.t("Stopped")
+        case AppView.Cached: return I18n.t("From history")
+        }
         return I18n.t("Ready")
     }
     signal settingClicked;
@@ -93,39 +66,40 @@ Item {
     readonly property int fontSizeNormal: 16
     readonly property int fontSizeLarge: 18
     readonly property real radius: 8
-    function startTrans(){
-        if (inputArea.text.length === 0) {
-            return
+    signal cancelPendingSelection()
+
+    Shortcut {
+        sequences: ["Ctrl+Return", "Meta+Return", "Ctrl+Enter", "Meta+Enter"]
+        enabled: root.visible && (root.preview !== null || inputArea.text.length > 0)
+        onActivated: root.startTrans()
+    }
+
+    function startTrans() {
+        if (preview) {
+            translateVision()
+        } else {
+            translateText(inputArea.text)
         }
-        const sourceText = inputArea.text
-        const targetLanguage = effectiveTargetLang(sourceText)
-        // Re-translating the request whose cached answer is on screen counts as
-        // an explicit "do it for real" (a repeated key press fixes a stale or
-        // unsatisfying cached result instead of showing it forever).
-        const allowCache = root.cacheHitKey !== root.translationCacheKey(sourceText, targetLanguage)
-        // The text session takes over the result panel.
-        visionService.abort()
-        ocrEngine.cancel()
-        root.ocrBusy = false
-        root.screenshotSession = false
-        root.screenshotFailed = false
-        root.imageOnlySession = false
-        root.screenshotPreviewUrl = ""
-        root.cacheHitKey = ""
-        // Snapshot the request before sending: the input field stays editable
-        // while the answer streams, and the history entry must describe what
-        // was actually translated.
-        root.requestSourceText = sourceText
-        root.requestTargetLanguage = targetLanguage
-        if (allowCache && root.reuseCachedTranslation(sourceText, targetLanguage)) {
-            return
-        }
-        translationService.translate(root.requestSourceText,
-                                     root.requestTargetLanguage,
-                                     setting.provider,
-                                     setting.apiServer,
-                                     setting.apiKey,
-                                     setting.model)
+    }
+
+    function translateSelection(text) {
+        inputArea.text = text
+        translateText(text)
+    }
+
+    function translateText(text) {
+        if (!text.length) return
+        const target = effectiveTargetLang(text)
+        const allowCache = cacheHitKey !== translationCacheKey(text, target)
+        preview = null
+        submitText("text", text, target, allowCache)
+    }
+
+    function submitText(kind, text, language, allowCache) {
+        const request = beginSession(kind, text, language, translationService)
+        if (allowCache && reuseCachedTranslation(request)) return
+        translationService.translate(request.source, request.language, setting.provider,
+                                     setting.apiServer, setting.apiKey, setting.model)
     }
 
     // One identical request = same source text and target language (whitespace
@@ -138,17 +112,13 @@ Item {
     // Serves an identical earlier translation from the history store instead of
     // hitting the provider again. Returns true when the result panel was
     // filled. The cache *is* the history list (nothing extra is stored).
-    function reuseCachedTranslation(sourceText, targetLanguage) {
-        const cached = translationHistory.findCachedResult(sourceText, targetLanguage)
-        if (cached === "") {
-            return false
-        }
-        root.requestSourceText = sourceText
-        root.requestTargetLanguage = targetLanguage
-        root.beginSession()
-        root.pendingResultText = cached
-        root.flushResultText()
-        root.cacheHitKey = root.translationCacheKey(sourceText, targetLanguage)
+    function reuseCachedTranslation(request) {
+        const cached = translationHistory.findCachedResult(request.source, request.language)
+        if (cached === "") return false
+        activeRequest = null
+        result.text = cached
+        cacheHitKey = translationCacheKey(request.source, request.language)
+        phase = AppView.Cached
         return true
     }
 
@@ -172,74 +142,38 @@ Item {
     // model override, the OCR path recognizes text first and then runs it
     // through the normal text pipeline.
     function startScreenshotTranslation(image) {
-        translationService.abort()
-        visionService.abort()
-        ocrEngine.cancel()
-        root.screenshotSession = true
-        root.screenshotFailed = false
-        // A new image session never shows a cached answer.
-        root.cacheHitKey = ""
-        // Pure image sessions have no text source; the OCR branch fills this
-        // in with the recognized text once it arrives.
-        root.requestSourceText = ""
-        const mode = effectiveScreenshotMode()
-        // The OCR branch fills the input panel with the recognized text, so the
-        // panel is the real source. The vision branch has no text at all: show
-        // the screenshot itself there instead of a stale draft.
-        root.imageOnlySession = mode !== "ocr"
-        root.screenshotPreviewUrl = mode === "ocr" ? "" : screenshotPreview.publish(image)
-        if (mode === "ocr") {
+        if (effectiveScreenshotMode() === "ocr") {
+            preview = null
+            beginSession("ocr", "", effectiveScreenshotTargetLang(), null)
             if (!ocrEngine.available) {
-                // The backend knows why (missing models, no tesseract, ...);
-                // its reason is a fixed English sentence that localizeError()
-                // translates when the table has an entry for it.
-                const reason = ocrEngine.unavailableReason
-                showScreenshotError(reason.length > 0
-                                    ? reason
-                                    : "OCR is not available on this platform")
+                showScreenshotError(ocrEngine.unavailableReason || "OCR is not available on this platform")
                 return
             }
-            root.ocrBusy = true
-            root.requestTargetLanguage = effectiveScreenshotTargetLang()
+            ocrWatchdogTimer.restart()
             ocrEngine.recognize(image)
-            return
+        } else {
+            preview = image
+            translateVision()
         }
-        root.requestTargetLanguage = effectiveScreenshotTargetLang()
-        visionService.translateImage(image,
-                                     root.requestTargetLanguage,
-                                     setting.provider,
-                                     setting.apiServer,
-                                     setting.apiKey,
-                                     setting.effectiveScreenshotVisionModel(),
-                                     setting.screenshotMaxImageWidth,
-                                     setting.screenshotJpegQuality)
+    }
+
+    function translateVision() {
+        const request = beginSession("vision", "", effectiveScreenshotTargetLang(), visionService)
+        visionService.translateImage(preview, request.language, setting.provider,
+                                     setting.apiServer, setting.apiKey, setting.effectiveScreenshotVisionModel(),
+                                     setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
     }
 
     // Capture failed before any request could be sent (portal unavailable,
     // platform unsupported, ...). Distinct from a translation failure.
     function showScreenshotError(message) {
-        visionService.abort()
-        resultFlushTimer.stop()
-        root.pendingResultText = ""
-        root.screenshotSession = true
-        root.screenshotFailed = true
-        // Nothing was translated from the image, so the preview and its badge
-        // would only compete with the error for attention.
-        root.imageOnlySession = false
-        root.screenshotPreviewUrl = ""
-        root.lastRawError = message
-        root.errorDisplayed = true
-        result.text = localizeError(message)
+        preview = null
+        showError(message, AppView.Failed)
     }
 
     function showSelectionError(message) {
-        translationService.abort()
-        resultFlushTimer.stop()
-        root.pendingResultText = ""
-        selectionUnavailable = true
-        root.lastRawError = message
-        root.errorDisplayed = true
-        result.text = localizeError(message)
+        preview = null
+        showError(message, AppView.NoSelection)
     }
 
     // True when the text contains CJK ideographs / Japanese kana / Korean
@@ -283,30 +217,33 @@ Item {
         return I18n.t(message)
     }
 
-    // Result-panel lifecycle shared by both translation services. Each service
-    // only forwards its signals here, so the panel behaves identically for
-    // text, vision and OCR sessions.
-    function beginSession() {
+    // Invalidate the owner *before* aborting: abort() delivers Stopped
+    // synchronously. The clients also disconnect and discard old replies.
+    function cancelSession() {
+        activeRequest = null
+        cancelPendingSelection()
         resultFlushTimer.stop()
-        pendingResultText = ""
-        result.text = ""
-        stopped = false
-        selectionUnavailable = false
-        errorDisplayed = false
-        lastRawError = ""
-        cacheHitKey = ""
+        ocrWatchdogTimer.stop()
+        translationService.abort()
+        visionService.abort()
+        ocrEngine.cancel()
     }
 
-    // Streamed content: coalesce into the throttled flush (ignored while an
-    // error is being shown).
-    function updateResultText(data, error) {
-        if (error !== "") {
-            return
-        }
+    function beginSession(kind, source, language, service) {
+        cancelSession()
+        lastRawError = ""
+        cacheHitKey = ""
+        pendingResultText = ""
+        result.text = ""
+        const request = Object.freeze({ kind: kind, source: source, language: language, service: service })
+        activeRequest = request
+        phase = service ? AppView.Translating : AppView.Recognizing
+        return request
+    }
+
+    function updateResultText(data) {
         pendingResultText = data
-        if (!resultFlushTimer.running) {
-            resultFlushTimer.start()
-        }
+        if (!resultFlushTimer.running) resultFlushTimer.start()
     }
 
     function flushResultText() {
@@ -316,46 +253,33 @@ Item {
         }
     }
 
-    // App/server error: shown immediately (no throttling), then kept as the raw
-    // English string so a live language switch can re-render it.
-    function showServiceError(message) {
-        if (message === "") {
-            return
-        }
-        resultFlushTimer.stop()
+    function showError(message, errorPhase) {
+        cancelSession()
+        cacheHitKey = ""
         lastRawError = message
-        errorDisplayed = true
+        phase = errorPhase
         result.text = localizeError(message)
     }
 
-    // Terminal success: flush the tail, then record the history entry from the
-    // request snapshot (not from the possibly-edited input field).
-    function finishSession(isScreenshot, resultText) {
-        flushResultText()
-        translationHistory.addEntry(isScreenshot ? "screenshot" : "text",
-                                    root.requestSourceText,
-                                    resultText,
-                                    root.requestTargetLanguage)
+    function finishSession(request, text) {
+        if (request !== activeRequest) return
+        resultFlushTimer.stop()
+        activeRequest = null
+        result.text = text
+        phase = AppView.Ready
+        translationHistory.addEntry(request.kind === "text" ? "text" : "screenshot",
+                                    request.source, text, request.language)
     }
 
     // Restores a history entry into the panels.
     function restoreHistoryEntry(entry) {
-        const source = entry.source || ""
-        if (source.length > 0) {
-            inputArea.text = source
-        }
-        resultFlushTimer.stop()
-        root.pendingResultText = ""
+        cancelSession()
+        inputArea.text = entry.source || ""
+        preview = null
         result.text = entry.result
-        root.screenshotSession = entry.type === "screenshot"
-        root.screenshotFailed = false
-        root.imageOnlySession = false
-        root.screenshotPreviewUrl = ""
-        root.errorDisplayed = false
-        root.lastRawError = ""
-        root.stopped = false
-        root.selectionUnavailable = false
-        root.cacheHitKey = ""
+        lastRawError = ""
+        cacheHitKey = ""
+        phase = AppView.Ready
         historyPopup.close()
     }
 
@@ -371,18 +295,13 @@ Item {
         }
     }
 
-    // Gives up on an OCR leg that never reports back (see onOcrBusyChanged).
-    // cancel() only drops a late result, so the session has to be closed here.
+    // A late OCR completion is dropped by the backend on cancel.
     Timer {
         id: ocrWatchdogTimer
         interval: 20000
         repeat: false
         onTriggered: {
-            if (!root.ocrBusy) {
-                return
-            }
-            ocrEngine.cancel()
-            root.ocrBusy = false
+            if (root.phase !== AppView.Recognizing) return
             root.showScreenshotError("OCR timed out: no text was recognized")
         }
     }
@@ -614,8 +533,7 @@ Item {
                 onClicked: {
                     // Back to text editing (the screenshot stays in the result
                     // panel below as the translated content).
-                    root.screenshotPreviewUrl = ""
-                    root.imageOnlySession = false
+                    root.preview = null
                 }
             }
         }
@@ -623,7 +541,7 @@ Item {
         // input panel ("one click on it brings the draft back").
         Rectangle {
             id: imageOnlyBadge
-            visible: root.imageOnlySession
+            visible: root.preview !== null
             z: 1
             anchors.bottom: parent.bottom
             anchors.right: parent.right
@@ -706,12 +624,25 @@ Item {
         }
     }
 
+    Text {
+        id: incompleteNotice
+        anchors.top: indictor.bottom
+        anchors.left: inputItem.left
+        anchors.right: inputItem.right
+        anchors.topMargin: 6
+        visible: root.phase === AppView.Incomplete
+        text: visible ? root.localizeError(root.lastRawError) : ""
+        color: root.warningText
+        wrapMode: Text.Wrap
+        font.pixelSize: root.fontSizeSmall
+    }
+
     Item{
         id:resultPanel
         z:2
         anchors.left: inputItem.left
         anchors.right: inputItem.right
-        anchors.top:indictor.bottom
+        anchors.top: incompleteNotice.visible ? incompleteNotice.bottom : indictor.bottom
         anchors.topMargin: 8
         anchors.bottom: langSelector.top
         anchors.bottomMargin: 10
@@ -762,7 +693,7 @@ Item {
         opacity: 1
         text: Qt.platform.os === "macos" ? I18n.t("Translate ⌘Enter") : I18n.t("Translate (Ctrl+Enter)")
         font.capitalization: Font.MixedCase
-        enabled:inputArea.text.length > 0
+        enabled: root.preview !== null || inputArea.text.length > 0
         visible: !root.statusBusy
         onClicked: {
             root.startTrans()
@@ -809,10 +740,9 @@ Item {
         anchors.margins:10
         text:I18n.t("Stop")
         onClicked: {
-            translationService.abort()
-            visionService.abort()
-            ocrEngine.cancel()
-            root.ocrBusy = false
+            root.flushResultText()
+            root.cancelSession()
+            root.phase = AppView.Stopped
         }
         height:50
         background: Rectangle {
@@ -874,78 +804,49 @@ Item {
         }
     }
 
-    // Both services write into the same result panel; starting either session
-    // aborts the other first, so they never race. Their signal forwarding is
-    // identical on purpose — the shared logic lives in beginSession /
-    // updateResultText / showServiceError / finishSession above.
-    TranslationService {
-        id: translationService
-        onTranslationStarted: root.beginSession()
-        onResponseDataChanged: root.updateResultText(responseData, responseError)
-        onResponseErrorChanged: root.showServiceError(responseError)
-        onTranslationFinished: function(resultText) { root.finishSession(root.screenshotSession, resultText) }
-        onTranslationStopped: {
-            // Keep the partial result visible, but distinguish it from Ready.
-            root.flushResultText()
-            root.stopped = true
+    TranslationService { id: translationService }
+    VisionTranslationService { id: visionService }
+
+    // Only the current request's service is connected to the view. In
+    // particular a cache hit, a restored entry, and an error have no producer.
+    Connections {
+        id: stream
+        readonly property var request: root.activeRequest
+        target: request ? request.service : null
+        function onResponseDataChanged() { root.updateResultText(target.responseData) }
+        function onTranslationFinished(text) { root.finishSession(request, text) }
+        function onTranslationFailed(error) {
+            // The service is already delivering its terminal signal. Detach,
+            // but do not re-enter it via abort() from its finished handler.
+            resultFlushTimer.stop()
+            root.activeRequest = null
+            root.lastRawError = error
+            result.text = root.localizeError(error)
+            root.phase = AppView.Failed
+        }
+        function onTranslationIncomplete(partial, reason) {
+            resultFlushTimer.stop()
+            root.activeRequest = null
+            result.text = partial
+            root.lastRawError = reason
+            root.phase = AppView.Incomplete
         }
     }
 
-    // Screenshot (multimodal) translation.
-    VisionTranslationService {
-        id: visionService
-        onTranslationStarted: root.beginSession()
-        onResponseDataChanged: root.updateResultText(responseData, responseError)
-        onResponseErrorChanged: root.showServiceError(responseError)
-        onTranslationFinished: function(resultText) { root.finishSession(true, resultText) }
-        onTranslationStopped: {
-            root.flushResultText()
-            root.stopped = true
-        }
-    }
-
-    // OCR leg completion: the recognized text continues through the normal
-    // text pipeline. Superseded sessions (a text
-    // translation started meanwhile) drop late OCR results.
     Connections {
         target: ocrEngine
         function onRecognized(text) {
-            root.ocrBusy = false
-            if (!root.screenshotSession) {
-                return
-            }
+            if (root.phase !== AppView.Recognizing) return
             const trimmed = text.trim()
             if (trimmed.length === 0) {
                 root.showScreenshotError("No text recognized in the screenshot")
                 return
             }
             inputArea.text = trimmed
-            // The OCR branch is the one path where the input panel *is* the
-            // screenshot's text, so neither the preview nor its badge applies.
-            root.imageOnlySession = false
-            root.screenshotPreviewUrl = ""
-            visionService.abort()
-            root.cacheHitKey = ""
-            // The recognized text may already have a saved translation (from an
-            // earlier screenshot or from typing it): reuse it instead of paying
-            // for another request.
-            if (root.reuseCachedTranslation(trimmed, root.effectiveScreenshotTargetLang())) {
-                return
-            }
-            // The recognized text is this session's source: it goes to the
-            // input panel and into the history entry.
-            root.requestSourceText = trimmed
-            root.requestTargetLanguage = root.effectiveScreenshotTargetLang()
-            translationService.translate(trimmed, root.requestTargetLanguage,
-                                         setting.provider, setting.apiServer,
-                                         setting.apiKey, setting.model)
+            root.submitText("ocr", trimmed, root.activeRequest.language, true)
         }
         function onRecognitionFailed(message) {
-            root.ocrBusy = false
-            if (!root.screenshotSession) {
-                return
-            }
-            root.showScreenshotError(message)
+            if (root.phase === AppView.Recognizing) root.showScreenshotError(message)
         }
     }
 
@@ -955,7 +856,7 @@ Item {
     Connections {
         target: I18n
         function onLanguageChanged() {
-            if (root.errorDisplayed && !root.statusBusy && root.lastRawError !== "") {
+            if (root.phase === AppView.Failed || root.phase === AppView.NoSelection) {
                 result.text = root.localizeError(root.lastRawError)
             }
         }

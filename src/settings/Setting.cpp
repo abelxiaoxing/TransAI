@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -10,22 +11,18 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QDebug>
+#include <QUrl>
 
 #include "providers/ProviderDefaults.h"
 #include "settings/SecretStore.h"
 
 namespace {
-// Secret-store entry id for the OpenAI-compatible provider key (Ollama has
-// no key). Config marker key records that the key lives in the secret store.
-const char kSecretOpenAiApiKeyId[] = "openaiApiKey";
 const char kOpenAIApiKeyInStoreKey[] = "openaiApiKeyInSecretStore";
-}
-
-namespace {
+const char kKeyOrigin[] = "openaiApiKeyOrigin";
+const char kLegacySlot[] = "openaiApiKeyLegacySlot";
+const char kRetiredSlots[] = "openaiApiKeyPendingRemovals";
 const char kConfigFileName[] = "config.json";
-// Legacy top-level keys from the pre-per-provider era. They are only READ
-// (migrated) in loadConfig(); updateConfig() no longer writes them, so a
-// downgrade to a pre-migration binary sees the last state frozen on disk.
+// Pre-per-provider keys are read once and never written back.
 const char kApiServerKey[] = "apiServer";
 const char kApiKeyKey[] = "apiKey";
 const char kModelKey[] = "model";
@@ -50,17 +47,23 @@ constexpr int kConfigVersion = 2;
 constexpr int kDefaultMaxImageWidth = 1600;
 constexpr int kDefaultJpegQuality = 85;
 
-// Lifts the pre-per-provider (version < 2) top-level keys into the per-provider
-// keys used from version 2 on. Runtime migration happens on every load, so a
-// config written by an older binary keeps working; the legacy keys are left in
-// place (never rewritten) so a downgrade still sees its own last state.
+// Use the same QUrl parsing and trimming as ProviderEndpointBuilder. Empty
+// input is deliberately *not* the default origin for credential purposes.
+QString endpointOrigin(const QString& server)
+{
+    QUrl url(server.trimmed());
+    if (!url.isValid() || url.host().isEmpty()
+        || (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))) {
+        return {};
+    }
+    url.setPort(url.port(url.scheme() == QLatin1String("https") ? 443 : 80));
+    return url.toString(QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery
+                        | QUrl::RemoveFragment | QUrl::FullyEncoded);
+}
+
 QJsonObject migrateLegacyConfig(QJsonObject obj, int storedVersion)
 {
     if (storedVersion >= kConfigVersion) {
-        return obj;
-    }
-    // Legacy values only ever belonged to the OpenAI-compatible provider.
-    if (ProviderDefaults::isOllamaProvider(obj.value(kProviderKey).toString())) {
         return obj;
     }
     const auto lift = [&obj](const char* legacyKey, const char* targetKey) {
@@ -72,9 +75,11 @@ QJsonObject migrateLegacyConfig(QJsonObject obj, int storedVersion)
             obj.insert(QLatin1String(targetKey), legacy);
         }
     };
-    lift(kApiServerKey, kOpenAIApiServerKey);
     lift(kApiKeyKey, kOpenAIApiKeyKey);
-    lift(kModelKey, kOpenAIModelKey);
+    if (!ProviderDefaults::isOllamaProvider(obj.value(kProviderKey).toString())) {
+        lift(kApiServerKey, kOpenAIApiServerKey);
+        lift(kModelKey, kOpenAIModelKey);
+    }
     return obj;
 }
 
@@ -138,6 +143,7 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
     // QString members default to empty; only the non-empty defaults need to
     // be spelled out here.
     _openaiApiServer = ProviderDefaults::openAiApiServer();
+    m_serverOrigin = endpointOrigin(_openaiApiServer);
     _openaiModel = ProviderDefaults::openAiDefaultModel();
     _ollamaApiServer = ProviderDefaults::ollamaApiServer();
     _provider = ProviderDefaults::ProviderIds::openAi();
@@ -173,12 +179,6 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
         }
     } else {
         updateConfig();
-    }
-    // A migrated API key left its plaintext in the just-loaded config;
-    // re-save now so the file no longer carries it.
-    if (m_apiKeyMigratedToStore) {
-        updateConfig();
-        m_apiKeyMigratedToStore = false;
     }
 }
 
@@ -225,7 +225,7 @@ bool Setting::loadConfig()
         qWarning() << "config.json was written by a newer TransAI (configVersion" << storedVersion
                    << "> " << kConfigVersion << "); unknown keys are ignored";
     }
-    const QJsonObject obj = migrateLegacyConfig(rawObject, storedVersion);
+    QJsonObject obj = migrateLegacyConfig(rawObject, storedVersion);
 
     _provider = ProviderDefaults::normalizedProviderName(obj.value(kProviderKey).toString(ProviderDefaults::ProviderIds::openAi()));
 
@@ -238,30 +238,52 @@ bool Setting::loadConfig()
         ? ProviderDefaults::openAiApiServer()
         : storedOpenAiServer;
 
-    _openaiApiKey = obj.value(kOpenAIApiKeyKey).toString().trimmed();
-
-    // Secret store (OS keychain) integration: the store wins over config
-    // plaintext; a plaintext-only key is migrated into the store once —
-    // verified by read-back — and cleared from the file on the re-save the
-    // constructor performs (m_apiKeyMigratedToStore). On any store failure
-    // the plaintext stays untouched (previous behavior).
-    if (m_secretStore && m_secretStore->isAvailable()) {
-        const QString storeId = QString::fromLatin1(kSecretOpenAiApiKeyId);
-        const QString storedKey = m_secretStore->read(storeId);
-        if (!storedKey.isEmpty()) {
-            _openaiApiKey = storedKey;
-            m_lastStoredApiKey = storedKey;
-        } else if (!_openaiApiKey.trimmed().isEmpty()) {
-            if (m_secretStore->write(storeId, _openaiApiKey)
-                && m_secretStore->read(storeId) == _openaiApiKey) {
-                m_apiKeyMigratedToStore = true;
-                m_lastStoredApiKey = _openaiApiKey;
-            } else {
-                qWarning() << "API key migration to the secret store failed; keeping config.json plaintext";
-            }
+    m_serverOrigin = endpointOrigin(_openaiApiServer);
+    const bool hasOrigin = obj.contains(kKeyOrigin);
+    // Record the original endpoint even when its store cannot be opened.
+    // Later address edits must not get a second chance to infer a binding.
+    m_keyOrigin = hasOrigin ? endpointOrigin(obj.value(kKeyOrigin).toString()) : m_serverOrigin;
+    if (!hasOrigin && storedVersion < 2) {
+        // A partly migrated file can have two different servers. Only pair
+        // fields from the same layout. Keep an ambiguous key unbound rather
+        // than giving it to a default or to the active Ollama endpoint.
+        if (!rawObject.contains(kOpenAIApiKeyKey) && (rawObject.contains(kApiKeyKey)
+            || rawObject.contains(kApiServerKey) || !rawObject.contains(kOpenAIApiServerKey))) {
+            m_keyOrigin = ProviderDefaults::isOllamaProvider(_provider) ? QString()
+                : endpointOrigin(rawObject.value(kApiServerKey).toString(ProviderDefaults::openAiApiServer()));
+        } else if (rawObject.contains(kOpenAIApiKeyKey) && !rawObject.contains(kOpenAIApiServerKey)
+                   && rawObject.contains(kApiServerKey)) {
+            m_keyOrigin.clear();
         }
     }
-    setApiKeyStoredSecurely(!m_lastStoredApiKey.isEmpty());
+    m_legacySlot = obj.value(kLegacySlot).toBool(!hasOrigin);
+    m_retiredSlots.clear();
+    for (const auto& slot : obj.value(kRetiredSlots).toArray()) {
+        m_retiredSlots.append(slot.toString());
+    }
+    const QJsonValue marker = obj.value(kOpenAIApiKeyInStoreKey);
+    m_source = !marker.isBool() ? Source::Legacy : marker.toBool() ? Source::Store : Source::Config;
+    const QString plaintext = obj.value(kOpenAIApiKeyKey).toString().trimmed();
+    m_key = m_source == Source::Store ? QString() : plaintext;
+    m_readFailed = false;
+    if (m_source != Source::Config) {
+        const auto result = m_secretStore
+            ? m_secretStore->read(credentialSlot()) : SecretStore::ReadResult{SecretStore::Status::Error};
+        switch (result.status) {
+        case SecretStore::Status::Error:
+            m_readFailed = true;
+            m_key = plaintext; // Preserve even a redundant copy until a successful read.
+            break; // Keep the source and binding; no write or delete on save.
+        case SecretStore::Status::Present:
+            m_key = result.value.trimmed();
+            m_source = Source::Store;
+            break;
+        case SecretStore::Status::Absent:
+            m_source = Source::Config;
+            m_legacySlot = false;
+            break;
+        }
+    }
 
     _openaiModel = obj.value(kOpenAIModelKey).toString();
     if (_openaiModel.trimmed().isEmpty() && !obj.contains(kOpenAIModelKey)) {
@@ -269,7 +291,7 @@ bool Setting::loadConfig()
     }
 
     _ollamaApiServer = obj.value(kOllamaApiServerKey).toString();
-    if (_ollamaApiServer.trimmed().isEmpty()) {
+    if (!obj.contains(kOllamaApiServerKey)) {
         _ollamaApiServer = ProviderDefaults::ollamaApiServer();
     }
     _ollamaModel = obj.value(kOllamaModelKey).toString();
@@ -307,15 +329,76 @@ bool Setting::loadConfig()
         emit displayLanguageChanged();
     }
 
+    emit openaiApiServerChanged();
+    emit openaiApiKeyChanged();
+    emit apiKeyStoredSecurelyChanged();
+    const bool resolvedLegacy = m_source != Source::Legacy && !marker.isBool();
+    const bool plaintextNeedsSync = m_source == Source::Config && (!m_key.isEmpty() || marker.toBool());
+    const bool storeNeedsMigration = m_source == Source::Store && !m_readFailed && (m_legacySlot || !plaintext.isEmpty());
+    if (!hasOrigin || resolvedLegacy || plaintextNeedsSync || storeNeedsMigration || !m_retiredSlots.isEmpty()) {
+        // Migration is not a user save: preserve unrelated settings and
+        // future versions while removing the old top-level plaintext.
+        obj.insert(kConfigVersionKey, qMax(storedVersion, kConfigVersion));
+        obj.remove(kApiServerKey);
+        obj.remove(kApiKeyKey);
+        obj.remove(kModelKey);
+        saveConfig(obj);
+    }
     return true;
 }
 
-void Setting::setApiKeyStoredSecurely(bool storedSecurely)
+QString Setting::credentialSlot() const
 {
-    if (m_apiKeyStoredSecurely == storedSecurely) {
+    return m_legacySlot ? QString::fromLatin1(kOpenAIApiKeyKey)
+                        : QStringLiteral("openaiApiKey:") + m_keyOrigin;
+}
+
+void Setting::openaiApiServer(const QString& server)
+{
+    if (_openaiApiServer == server) {
         return;
     }
-    m_apiKeyStoredSecurely = storedSecurely;
+    _openaiApiServer = server;
+    const QString origin = endpointOrigin(server);
+    const bool changedOrigin = m_serverOrigin != origin;
+    m_serverOrigin = origin;
+    emit openaiApiServerChanged();
+    if (changedOrigin) {
+        emit openaiApiKeyChanged();
+        emit apiKeyStoredSecurelyChanged();
+    }
+}
+
+QString Setting::openaiApiKey() const
+{
+    return acceptsApiKey() && m_keyOrigin == m_serverOrigin && !(m_readFailed && m_source == Source::Store)
+        ? m_key : QString();
+}
+
+void Setting::openaiApiKey(const QString& key)
+{
+    const QString trimmed = key.trimmed();
+    if (!trimmed.isEmpty() && !acceptsApiKey()) {
+        return;
+    }
+    if (!m_readFailed && m_keyOrigin == m_serverOrigin && trimmed == m_key) {
+        return;
+    }
+    if (m_source != Source::Config || !m_key.isEmpty() || m_legacySlot) {
+        const QString previousSlot = credentialSlot();
+        if (!m_retiredSlots.contains(previousSlot)) {
+            m_retiredSlots.append(previousSlot);
+        }
+    }
+    m_legacySlot = false;
+    m_source = Source::Config;
+    m_readFailed = false;
+    m_key = trimmed;
+    m_keyOrigin = m_serverOrigin;
+    if (!trimmed.isEmpty()) {
+        m_retiredSlots.removeAll(credentialSlot()); // Rotating in the same slot.
+    }
+    emit openaiApiKeyChanged();
     emit apiKeyStoredSecurelyChanged();
 }
 
@@ -331,51 +414,12 @@ void Setting::applyProviderConfig(QString provider)
 
 void Setting::updateConfig()
 {
-    if (m_configPath.isEmpty()) {
-        return;
-    }
-
-    // API key persistence: prefer the secret store (OS keychain); the
-    // plaintext copy is dropped only after a write verified by read-back.
-    // On any failure the key stays in config.json exactly as before.
-    //
-    // The keychain round-trip is skipped when the key is unchanged: this method
-    // runs on every settings edit (typing, mode/language switches, geometry
-    // debounce), and some backends make each write expensive or interactive.
-    const QString trimmedKey = _openaiApiKey.trimmed();
-    QString apiKeyForConfig = trimmedKey;
-    bool keyInStore = false;
-    if (m_secretStore && m_secretStore->isAvailable()) {
-        const QString storeId = QString::fromLatin1(kSecretOpenAiApiKeyId);
-        if (m_lastStoredApiKey != trimmedKey) {
-            bool stored = false;
-            if (trimmedKey.isEmpty()) {
-                stored = m_secretStore->remove(storeId);
-            } else {
-                stored = m_secretStore->write(storeId, trimmedKey)
-                    && m_secretStore->read(storeId) == trimmedKey;
-            }
-            if (stored) {
-                m_lastStoredApiKey = trimmedKey;
-            } else {
-                qWarning() << "Secret store write failed; API key stays in config.json";
-            }
-        }
-        keyInStore = !trimmedKey.isEmpty() && m_lastStoredApiKey == trimmedKey;
-        if (keyInStore) {
-            apiKeyForConfig.clear();
-        }
-    }
-    setApiKeyStoredSecurely(keyInStore);
-
-    QJsonObject obj{
+    saveConfig({
         {kConfigVersionKey, kConfigVersion},
         {kShortCutKey, _shortCut},
         {kProviderKey, _provider},
         {kDisplayLanguageKey, _displayLanguage},
         {kOpenAIApiServerKey, _openaiApiServer},
-        {kOpenAIApiKeyKey, apiKeyForConfig},
-        {kOpenAIApiKeyInStoreKey, keyInStore},
         {kOpenAIModelKey, _openaiModel},
         {kOllamaApiServerKey, _ollamaApiServer},
         {kOllamaModelKey, _ollamaModel},
@@ -387,20 +431,77 @@ void Setting::updateConfig()
         {kTargetLanguageKey, _targetLanguage},
         {kWindowWidthKey, _windowWidth},
         {kWindowHeightKey, _windowHeight},
-    };
+    });
+}
+
+void Setting::saveConfig(QJsonObject settings)
+{
+    if (m_configPath.isEmpty()) {
+        return;
+    }
+
+    // A securely stored legacy value stays authoritative if copying it to
+    // the scoped slot fails. Never downgrade it to the plaintext fallback.
+    const bool sync = m_source == Source::Config || (m_source == Source::Store && m_legacySlot && !m_readFailed);
+    if (sync && !m_key.isEmpty() && !m_keyOrigin.isEmpty() && m_secretStore) {
+        const QString slot = QStringLiteral("openaiApiKey:") + m_keyOrigin;
+        if (m_secretStore->write(slot, m_key)) {
+            const auto result = m_secretStore->read(slot);
+            if (result.status == SecretStore::Status::Present && result.value == m_key) {
+                if (m_legacySlot) {
+                    m_retiredSlots.append(credentialSlot());
+                    m_retiredSlots.removeAll(slot);
+                    m_legacySlot = false;
+                }
+                m_source = Source::Store;
+                emit apiKeyStoredSecurelyChanged();
+            } else if (m_legacySlot && !m_retiredSlots.contains(slot)) {
+                // A write may have succeeded despite a failed verification.
+                // The original slot remains authoritative; retire the copy.
+                m_retiredSlots.append(slot);
+            }
+        }
+    }
+    if (!writeConfigFile(settings) || m_retiredSlots.isEmpty() || !m_secretStore) {
+        return;
+    }
+    // Commit the replacement/clear before discarding any previous secret.
+    // The tombstone survives an unavailable backend or a process restart.
+    const auto removed = m_retiredSlots.removeIf([this](const QString& slot) {
+        return m_secretStore->remove(slot);
+    });
+    if (removed) {
+        writeConfigFile(settings);
+    }
+}
+
+bool Setting::writeConfigFile(QJsonObject& obj) const
+{
+    obj.insert(kOpenAIApiKeyKey, m_source == Source::Store && !m_readFailed ? QString() : m_key);
+    obj.insert(kKeyOrigin, m_keyOrigin);
+    obj.insert(kLegacySlot, m_legacySlot);
+    if (m_source != Source::Legacy) {
+        obj.insert(kOpenAIApiKeyInStoreKey, m_source == Source::Store);
+    }
+    if (!m_retiredSlots.isEmpty()) {
+        obj.insert(kRetiredSlots, QJsonArray::fromStringList(m_retiredSlots));
+    } else {
+        obj.remove(kRetiredSlots);
+    }
 
     QSaveFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
         qWarning() << "Failed to open config file for write:" << m_configPath;
-        return;
+        return false;
     }
     file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
     if (!file.commit()) {
         qWarning() << "Failed to commit config file:" << file.errorString();
-        return;
+        return false;
     }
 #ifdef Q_OS_UNIX
     // The config contains the API key in plain text; keep it private.
     QFile::setPermissions(m_configPath, QFile::ReadOwner | QFile::WriteOwner);
 #endif
+    return true;
 }

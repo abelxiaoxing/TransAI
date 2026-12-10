@@ -74,8 +74,7 @@ add_test(NAME tst_setting COMMAND tst_setting)
 
 # End-to-end streaming test against a scripted in-process HTTP server; needs
 # Network for QTcpServer/QTcpSocket and the full translation module chain.
-add_executable(tst_streamingchatclient
-    tst_streamingchatclient.cpp
+set(chat_sources
     ${CMAKE_SOURCE_DIR}/src/translation/TranslationService.cpp
     ${CMAKE_SOURCE_DIR}/src/translation/StreamingChatClient.cpp
     ${CMAKE_SOURCE_DIR}/src/translation/PromptBuilder.cpp
@@ -86,9 +85,26 @@ add_executable(tst_streamingchatclient
     ${CMAKE_SOURCE_DIR}/src/vision/VisionTranslationService.cpp
     ${CMAKE_SOURCE_DIR}/src/vision/ImagePayloadBuilder.cpp
 )
+add_executable(tst_streamingchatclient tst_streamingchatclient.cpp ${chat_sources})
 target_include_directories(tst_streamingchatclient PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_streamingchatclient PRIVATE Qt6::Gui Qt6::Network Qt6::Test)
 add_test(NAME tst_streamingchatclient COMMAND tst_streamingchatclient)
+
+# Exercise actual AppView / Settings controls against loopback endpoints.
+add_executable(tst_appflows tst_appflows.cpp ${chat_sources}
+    ${CMAKE_SOURCE_DIR}/TransAI.qrc
+    ${CMAKE_SOURCE_DIR}/src/app/ClipboardHelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/ScreenshotPreviewProvider.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/TranslationHistory.cpp
+    ${CMAKE_SOURCE_DIR}/src/ocr/OcrEngine.h
+    ${CMAKE_SOURCE_DIR}/src/ocr/OcrEngineNull.cpp
+    ${CMAKE_SOURCE_DIR}/src/providers/ModelDiscoveryService.cpp
+    ${CMAKE_SOURCE_DIR}/src/settings/Setting.cpp
+    ${CMAKE_SOURCE_DIR}/src/settings/SecretStoreNull.cpp)
+target_include_directories(tst_appflows PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_appflows PRIVATE Qt6::Quick Qt6::Network Qt6::Test)
+add_test(NAME tst_appflows COMMAND tst_appflows)
+set_tests_properties(tst_appflows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 add_executable(tst_translationhistory
     tst_translationhistory.cpp
@@ -155,6 +171,28 @@ add_executable(tst_screenshotgeometry
 target_include_directories(tst_screenshotgeometry PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_screenshotgeometry PRIVATE Qt6::Gui Qt6::Test)
 add_test(NAME tst_screenshotgeometry COMMAND tst_screenshotgeometry)
+
+add_executable(tst_screenshotcapture tst_screenshotcapture.cpp
+    ${CMAKE_SOURCE_DIR}/src/capture/ScreenshotCaptureService.cpp
+    ${CMAKE_SOURCE_DIR}/src/capture/PortalScreenshotBackend.cpp
+    ${CMAKE_SOURCE_DIR}/src/vision/ImagePayloadBuilder.cpp)
+target_include_directories(tst_screenshotcapture PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_screenshotcapture PRIVATE Qt6::Gui Qt6::Test)
+add_test(NAME tst_screenshotcapture COMMAND tst_screenshotcapture)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(tst_screenshotcapture PRIVATE Qt6::DBus)
+    add_executable(tst_portalscreenshot tst_portalscreenshot.cpp
+        ${CMAKE_SOURCE_DIR}/src/capture/PortalScreenshotBackend.cpp)
+    target_include_directories(tst_portalscreenshot PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(tst_portalscreenshot PRIVATE Qt6::Gui Qt6::DBus Qt6::Test)
+    add_test(NAME tst_portalscreenshot COMMAND tst_portalscreenshot)
+
+    add_executable(tst_selectiontextprovider tst_selectiontextprovider.cpp
+        ${CMAKE_SOURCE_DIR}/src/input/SelectionTextProvider.cpp)
+    target_include_directories(tst_selectiontextprovider PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_link_libraries(tst_selectiontextprovider PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME tst_selectiontextprovider COMMAND tst_selectiontextprovider)
+endif()
 
 # Window-dismiss policy needs a QGuiApplication (offscreen) for QWindow.
 add_executable(tst_windowdismiss

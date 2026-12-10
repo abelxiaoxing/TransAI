@@ -13,6 +13,8 @@ Popup {
 
     // The selected history entry (a QVariantMap: type/source/result/...).
     signal entryActivated(var entry)
+    property bool clearFailed: false
+    onClosed: clearFailed = false
 
     x: 10
     y: 46
@@ -58,9 +60,17 @@ Popup {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: translationHistory.clear()
+                    onClicked: popup.clearFailed = !translationHistory.clear()
                 }
             }
+        }
+
+        Text {
+            visible: popup.clearFailed
+            width: contentColumn.width
+            text: I18n.t("Could not clear history. Check disk space and file permissions.")
+            color: ThemeColors.error
+            wrapMode: Text.Wrap
         }
 
         Text {

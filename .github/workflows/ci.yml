@@ -18,7 +18,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxtst-dev libgl1-mesa-dev \
+          sudo apt-get install -y libx11-dev xvfb libgl1-mesa-dev \
             libxkbcommon-dev libdbus-1-dev libsecret-1-dev p7zip-full
 
       - name: Install Qt
@@ -122,7 +122,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxtst-dev libgl1-mesa-dev \
+          sudo apt-get install -y libx11-dev xvfb libgl1-mesa-dev \
             libxkbcommon-dev libdbus-1-dev libsecret-1-dev p7zip-full
 
       - name: Install Qt

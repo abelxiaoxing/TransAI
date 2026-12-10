@@ -31,13 +31,9 @@ Item {
     // Bound from main.qml (GlobalShortcutManager.hotkeysSupported). False on
     // Wayland/headless, where the recorder is replaced by an explanation.
     property bool hotkeysSupported: true
-    property string autoDetectServer: ""
-    property string autoDetectKey: ""
-    property string autoDetectProvider: ""
     readonly property bool isOllamaProvider: selectedProvider === "ollama"
     // Defaults live in ProviderDefaults (C++); Setting re-exposes them so the
     // UI never hardcodes URLs or model names in parallel.
-    readonly property string defaultOllamaApiServer: setting.defaultOllamaApiServer
     readonly property string defaultOpenAiApiServer: setting.defaultOpenAiApiServer
     readonly property string defaultOpenAiModel: setting.defaultOpenAiModel
 
@@ -68,15 +64,10 @@ Item {
         return language === "zh-CN" ? 1 : 0
     }
 
-    // Server used for detection requests: the typed value, else the provider
-    // default (the C++ side applies the same fallback to an empty string;
-    // resolving it here additionally keeps the auto-detect dedup key stable).
-    function effectiveServer() {
-        const typed = providerSection.serverText.trim()
-        if (typed.length > 0) {
-            return typed
-        }
-        return isOllamaProvider ? defaultOllamaApiServer : defaultOpenAiApiServer
+    function canDetect() {
+        const server = providerSection.serverText.trim()
+        return server.length > 0 && (isOllamaProvider ||
+            (server === setting.openaiApiServer.trim() && setting.hasPlausibleApiKey(setting.openaiApiKey)))
     }
 
     function applyProviderSettings(provider) {
@@ -86,10 +77,11 @@ Item {
         modelSection.closePopup()
 
         if (isOllama) {
-            providerSection.serverText = setting.ollamaApiServer.trim().length > 0 ? setting.ollamaApiServer : defaultOllamaApiServer
+            providerSection.serverText = setting.ollamaApiServer
+            providerSection.keyText = ""
             selectedModel = setting.ollamaModel.trim().length > 0 ? setting.ollamaModel : ""
         } else {
-            providerSection.serverText = setting.openaiApiServer.trim().length > 0 ? setting.openaiApiServer : defaultOpenAiApiServer
+            providerSection.serverText = setting.openaiApiServer
             providerSection.keyText = setting.openaiApiKey
             selectedModel = setting.openaiModel.trim().length > 0 ? setting.openaiModel : defaultOpenAiModel
         }
@@ -114,11 +106,7 @@ Item {
         screenshotSection.restoreAdvanced(setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
 
         ready = true
-        Qt.callLater(function() {
-            if (selectedProvider === "ollama" || setting.hasPlausibleApiKey(providerSection.keyText)) {
-                detectModels()
-            }
-        })
+        Qt.callLater(detectModels)
     }
 
     function saveConfig() {
@@ -126,12 +114,8 @@ Item {
             return
         }
         if (isOllamaProvider) {
-            setting.ollamaApiServer = providerSection.serverText.trim().length > 0 ? providerSection.serverText.trim() : defaultOllamaApiServer
             setting.ollamaModel = selectedModel.trim()
         } else {
-            const server = providerSection.serverText.trim().length > 0 ? providerSection.serverText.trim() : defaultOpenAiApiServer
-            setting.openaiApiServer = server
-            setting.openaiApiKey = providerSection.keyText
             setting.openaiModel = selectedModel.trim().length > 0 ? selectedModel.trim() : defaultOpenAiModel
         }
         setting.shortCut = hotkeySection.shortcut
@@ -171,25 +155,16 @@ Item {
     }
 
     function detectModels() {
-        modelSection.detect(effectiveServer(), providerSection.keyText, selectedProvider)
+        if (canDetect()) {
+            modelSection.detect(providerSection.serverText.trim(), isOllamaProvider ? "" : setting.openaiApiKey, selectedProvider)
+        }
     }
 
     function queueAutoDetectModels() {
-        if (!ready) {
-            return
+        autoDetectTimer.stop()
+        if (ready && canDetect()) {
+            autoDetectTimer.restart()
         }
-        const server = effectiveServer()
-        const key = isOllamaProvider ? "" : providerSection.keyText.trim()
-        if (!isOllamaProvider && !setting.hasPlausibleApiKey(key)) {
-            return
-        }
-        if (autoDetectProvider === selectedProvider && autoDetectServer === server && autoDetectKey === key) {
-            return
-        }
-        autoDetectProvider = selectedProvider
-        autoDetectServer = server
-        autoDetectKey = key
-        autoDetectTimer.restart()
     }
 
     AppBackground {
@@ -312,12 +287,21 @@ Item {
                 }
                 onServerEdited: {
                     if (ready) {
+                        if (isOllamaProvider) {
+                            setting.ollamaApiServer = providerSection.serverText.trim()
+                        } else {
+                            setting.openaiApiServer = providerSection.serverText.trim()
+                            // TextField.textEdited is user-only: this refresh
+                            // cannot assign the previous secret to a new host.
+                            providerSection.keyText = setting.openaiApiKey
+                        }
                         saveConfigSoon()
                         queueAutoDetectModels()
                     }
                 }
                 onKeyEdited: {
-                    if (ready) {
+                    if (ready && !isOllamaProvider) {
+                        setting.openaiApiKey = providerSection.keyText
                         saveConfigSoon()
                         queueAutoDetectModels()
                     }
@@ -326,7 +310,7 @@ Item {
 
             ModelSection {
                 id: modelSection
-                detectAllowed: root.isOllamaProvider || setting.hasPlausibleApiKey(providerSection.keyText.trim())
+                detectAllowed: root.canDetect()
                 onEdited: {
                     if (ready) {
                         saveConfigSoon()
@@ -372,14 +356,6 @@ Item {
         id: autoDetectTimer
         interval: 700
         repeat: false
-        onTriggered: {
-            if (!isOllamaProvider && !setting.hasPlausibleApiKey(providerSection.keyText.trim())) {
-                return
-            }
-            if (autoDetectProvider !== selectedProvider) {
-                return
-            }
-            detectModels()
-        }
+        onTriggered: detectModels()
     }
 }

@@ -146,8 +146,7 @@ RoundIconButton / SectionCard / StatusPill 中的字面量。
 
 ### 3.3 Q-15 预览内存
 
-`grabbedScreenInfos()` 交出 data URL 后立即释放（`m_previewDataUrls` 置空），
-`m_previewSizes` 保留供坐标映射。
+选区窗口和截图服务共享预览数据，重复查询不会清空预览。确认或取消选区时释放截图和预览。
 
 ### 3.4 Q-16 模型探测整体超时
 

@@ -24,13 +24,12 @@ class SecretStore
 public:
     virtual ~SecretStore() = default;
 
-    // Whether the backend can actually be used right now (e.g. no Secret
-    // Service on a headless Linux session → false). Checked per call site;
-    // a false result always means "fall back to config.json".
-    virtual bool isAvailable() = 0;
-
-    // Empty string when the key is absent or the read failed.
-    virtual QString read(const QString& key) = 0;
+    enum class Status { Present, Absent, Error };
+    struct ReadResult {
+        Status status;
+        QString value{};
+    };
+    virtual ReadResult read(const QString& key) = 0;
 
     // Success must be verifiable: implementations return false on any error,
     // and callers additionally read back after writing before dropping the

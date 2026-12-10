@@ -85,6 +85,7 @@ Window {
         if (screenshotCapture.captureInProgress) {
             return
         }
+        selectionTextProvider.cancelRequest()
         closeWindowAnimation.stop()
         mainWindow.visible = false
         screenshotDelayTimer.restart()
@@ -99,11 +100,13 @@ Window {
         const screens = Qt.application.screens
         for (var i = 0; i < infos.length; ++i) {
             const overlay = regionSelectorComponent.createObject(null, {
+                // Selection replies use the compact capture slot; placement uses
+                // the original index (earlier screens may have failed to grab).
                 screenIndex: i,
                 imageDataUrl: infos[i].dataUrl,
                 previewWidth: infos[i].previewWidth,
                 previewHeight: infos[i].previewHeight,
-                screen: i < screens.length ? screens[i] : null
+                screen: screens[infos[i].screenIndex]
             })
             if (!overlay) {
                 continue
@@ -232,8 +235,8 @@ Window {
     SelectionTextProvider {
         id: selectionTextProvider
         onSelectedTextReady: function(text) {
-            appView.inputText = text
-            appView.startTrans()
+            screenshotDelayTimer.stop()
+            appView.translateSelection(text)
             mainWindow.showMainWindow()
         }
         onSelectedTextFailed: function(reason) {
@@ -443,15 +446,6 @@ Window {
                 // Esc 是显式操作，无论是否置顶都隐藏窗口
                 closeWindowAnimation.start()
                 event.accepted = true
-                return
-            }
-            const isTranslateChord = (event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_Return
-                || (event.modifiers & Qt.MetaModifier) && event.key === Qt.Key_Return
-            // Only the main view owns the translate shortcut: firing it while
-            // the settings page is open would translate the hidden input field.
-            if (isTranslateChord && pageStack.currentIndex === 0) {
-                appView.startTrans()
-                event.accepted = true
             }
         }
 
@@ -503,6 +497,7 @@ Window {
             anchors.fill: parent
             AppView{
                 id:appView
+                onCancelPendingSelection: selectionTextProvider.cancelRequest()
                 onSettingClicked: {
                     settingView.reload()
                     pageStack.currentIndex = 1

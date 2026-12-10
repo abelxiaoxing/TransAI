@@ -57,18 +57,17 @@ void TranslationHistory::addEntry(const QString& type, const QString& source,
     while (m_entries.size() > maxEntries()) {
         m_entries.removeLast();
     }
-    save();
+    save(m_entries);
     emit entriesChanged();
 }
 
-void TranslationHistory::clear()
+bool TranslationHistory::clear()
 {
-    if (m_entries.isEmpty()) {
-        return;
-    }
+    if (m_entries.isEmpty()) return true;
+    if (!save({})) return false;
     m_entries.clear();
-    save();
     emit entriesChanged();
+    return true;
 }
 
 QString TranslationHistory::findCachedResult(const QString& source,
@@ -143,14 +142,14 @@ void TranslationHistory::load()
     }
 }
 
-bool TranslationHistory::save() const
+bool TranslationHistory::save(const QVariantList& entries) const
 {
     if (!available()) {
         return false;
     }
 
     QJsonArray array;
-    for (const QVariant& variant : m_entries) {
+    for (const QVariant& variant : entries) {
         array.append(QJsonObject::fromVariantMap(variant.toMap()));
     }
 
@@ -158,8 +157,8 @@ bool TranslationHistory::save() const
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
         return false;
     }
-    file.write(QJsonDocument(array).toJson(QJsonDocument::Compact));
-    if (!file.commit()) {
+    const QByteArray bytes = QJsonDocument(array).toJson(QJsonDocument::Compact);
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
         return false;
     }
 #ifdef Q_OS_UNIX

@@ -26,26 +26,7 @@ const SecretSchema* transaiSchema()
 class LibsecretStore : public SecretStore
 {
 public:
-    bool isAvailable() override
-    {
-        if (m_available.has_value()) {
-            return *m_available;
-        }
-        // Probe with a harmless lookup: when no Secret Service is reachable
-        // (headless session, no D-Bus), this errors out immediately.
-        GError* error = nullptr;
-        secret_password_lookup_sync(transaiSchema(), nullptr, &error,
-                                    "app", "TransAI", "key", "__probe__", nullptr);
-        m_available = (error == nullptr);
-        if (error) {
-            qInfo() << "SecretStore: no Secret Service available, API key stays in config.json:"
-                    << error->message;
-            g_error_free(error);
-        }
-        return *m_available;
-    }
-
-    QString read(const QString& key) override
+    ReadResult read(const QString& key) override
     {
         GError* error = nullptr;
         gchar* value = secret_password_lookup_sync(transaiSchema(), nullptr, &error,
@@ -54,14 +35,14 @@ public:
         if (error) {
             qWarning() << "SecretStore read failed:" << error->message;
             g_error_free(error);
-            return QString();
+            return {Status::Error};
         }
         if (!value) {
-            return QString();
+            return {Status::Absent};
         }
         const QString result = QString::fromUtf8(value);
         secret_password_free(value);
-        return result;
+        return {Status::Present, result};
     }
 
     bool write(const QString& key, const QString& value) override
@@ -92,9 +73,6 @@ public:
         }
         return true;
     }
-
-private:
-    std::optional<bool> m_available;
 };
 
 } // namespace

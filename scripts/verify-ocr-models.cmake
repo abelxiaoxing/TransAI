@@ -1,0 +1,17 @@
+# Included by cmake --install and run by fetch_ocr_models.sh before/after download.
+function(check_ocr_model name expected)
+    set(path "${TRANSAI_OCR_MODEL_DIR}/${name}")
+    if(NOT EXISTS "${path}" OR IS_DIRECTORY "${path}")
+        message(FATAL_ERROR "Missing OCR model: ${path}. Run scripts/fetch_ocr_models.sh.")
+    endif()
+    file(SHA256 "${path}" actual)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Invalid OCR model checksum: ${path}. Run scripts/fetch_ocr_models.sh.")
+    endif()
+endfunction()
+
+check_ocr_model(ch_PP-OCRv3_det_infer.param 2e4701d9c9fa6aa1864067683e8357991496459234c7ea73b253d8e5fcc121c6)
+check_ocr_model(ch_PP-OCRv3_det_infer.bin 9c233d604bbb4a6e6fc1db34d3890cf5eb4de8d71167072d1ec0fc3691c665f7)
+check_ocr_model(ch_PP-OCRv3_rec_infer.param 4158faa4fa1a5c60d1c8ff510765a52c77abf77aeda6c1608f2ba08d3542704e)
+check_ocr_model(ch_PP-OCRv3_rec_infer.bin 4c5ac2ac7ffb208109fd78ded6f89d43850b721eb414a058af1dda2fe6994085)
+check_ocr_model(ppocr_keys_v1.txt 28b2362ad4ab2dc38769aa72feb535e3a9ddb3fd2a7585a05920e6393b1dc7f7)

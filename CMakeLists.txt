@@ -72,6 +72,7 @@ set(HEADERS
     src/translation/StreamingChatClient.h
     src/translation/TranslationService.h
     src/providers/ProviderDefaults.h
+    src/providers/ProviderRequest.h
     src/providers/ApiError.h
     src/providers/ProviderEndpointBuilder.h
     src/providers/NetworkErrorMapper.h
@@ -79,8 +80,8 @@ set(HEADERS
     src/providers/ThinkingPolicy.h
     src/input/GlobalShortcutManager.h
     src/input/GlobalClickMonitor.h
-    src/input/ClipboardGuard.h
     src/input/SelectionTextProvider.h
+    src/input/FocusedSelection.h
     src/capture/ScreenshotGeometry.h
     src/capture/ScreenshotCaptureService.h
     src/capture/PortalScreenshotBackend.h
@@ -107,7 +108,6 @@ set(SOURCES
     src/providers/ThinkingPolicy.cpp
     src/input/GlobalShortcutManager.cpp
     src/input/GlobalClickMonitor.cpp
-    src/input/ClipboardGuard.cpp
     src/input/SelectionTextProvider.cpp
     src/capture/ScreenshotCaptureService.cpp
     src/capture/PortalScreenshotBackend.cpp
@@ -138,6 +138,7 @@ include(GNUInstallDirs)
 # ---------------------------------------------------------------------------
 option(TRANSAI_BUNDLED_OCR "Build the self-contained RapidOCR (ncnn) OCR backend" ON)
 option(TRANSAI_OCR_FETCH_NCNN "Fetch and build ncnn when no system package is found" ON)
+option(TRANSAI_SKIP_OCR_MODELS "Install without the bundled OCR models" OFF)
 # ncnn duplicates its CPU kernels per instruction-set variant, and those
 # variants dominate the linked size. Measured on x86-64 (PP-OCRv3 det+rec,
 # 900x300 screenshot), the profiles cost roughly:
@@ -244,23 +245,18 @@ function(transai_setup_ocr_backend target)
         # publish scripts ship libgomp-1.dll for that reason.
         target_link_libraries(${target} PRIVATE ncnn Qt6::Concurrent)
 
-        if(EXISTS "${TRANSAI_OCR_MODEL_DIR}/ch_PP-OCRv3_det_infer.param"
-           AND EXISTS "${TRANSAI_OCR_MODEL_DIR}/ch_PP-OCRv3_rec_infer.param"
-           AND EXISTS "${TRANSAI_OCR_MODEL_DIR}/ppocr_keys_v1.txt")
-            # In-tree builds (and the tests) find the models straight from the
-            # source tree; packaged builds use the install rule below.
-            target_compile_definitions(${target} PRIVATE
-                TRANSAI_OCR_SOURCE_MODEL_DIR="${TRANSAI_OCR_MODEL_DIR}")
+        # Developers may fetch models after building. Packaging is stricter:
+        # verify both weights, both parameter files and the dictionary at
+        # *installation* time, not just when the build tree is configured.
+        target_compile_definitions(${target} PRIVATE
+            TRANSAI_OCR_SOURCE_MODEL_DIR="${TRANSAI_OCR_MODEL_DIR}")
+        if(NOT TRANSAI_SKIP_OCR_MODELS)
+            install(CODE "set(TRANSAI_OCR_MODEL_DIR [==[${TRANSAI_OCR_MODEL_DIR}]==])
+                include([==[${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify-ocr-models.cmake]==])")
             install(DIRECTORY "${TRANSAI_OCR_MODEL_DIR}/"
                 DESTINATION "${CMAKE_INSTALL_DATADIR}/TransAI/ocr/models")
-            set(TRANSAI_OCR_MODELS_PRESENT ON PARENT_SCOPE)
-            message(STATUS "OCR backend: bundled RapidOCR + ncnn (models: ${TRANSAI_OCR_MODEL_DIR})")
-        else()
-            message(WARNING
-                "OCR backend: bundled RapidOCR is enabled but the models are missing from "
-                "${TRANSAI_OCR_MODEL_DIR}; run scripts/fetch_ocr_models.sh (OCR will report "
-                "itself unavailable until the models exist)")
         endif()
+        message(STATUS "OCR backend: bundled RapidOCR + ncnn (models: ${TRANSAI_OCR_MODEL_DIR})")
     else()
         set(TRANSAI_OCR_BACKEND_ACTIVE "tesseract" PARENT_SCOPE)
         message(STATUS "OCR backend: tesseract CLI")
@@ -315,8 +311,9 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Windows")
     )
 
     # DPAPI-backed secret storage (CryptProtectData → crypt32).
-    target_sources(TransAI PRIVATE src/settings/SecretStoreWindows.cpp)
-    target_link_libraries(TransAI PRIVATE crypt32)
+    find_package(Qt6 REQUIRED COMPONENTS Concurrent)
+    target_sources(TransAI PRIVATE src/settings/SecretStoreWindows.cpp src/input/FocusedSelectionWin.cpp)
+    target_link_libraries(TransAI PRIVATE crypt32 ole32 oleaut32 Qt6::Concurrent)
     # OCR backend: bundled RapidOCR/ncnn when it can be built, otherwise the
     # tesseract CLI.
     transai_setup_ocr_backend(TransAI)
@@ -330,6 +327,8 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
     find_library( APP_SERVICES_LIBRARY ApplicationServices )
     find_library( SECURITY_LIBRARY Security )
     find_library( VISION_LIBRARY Vision )
+    find_library(CORE_FOUNDATION_LIBRARY CoreFoundation)
+    find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 
     set(MACOSX_BUNDLE_ICON_FILE logo.icns)
     # And the following tells CMake where to find and install the file itself.
@@ -342,7 +341,7 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
     )
 
     # Keychain Services backend for the API key.
-    target_sources(TransAI PRIVATE src/settings/SecretStoreMac.mm)
+    target_sources(TransAI PRIVATE src/settings/SecretStoreMac.mm src/input/FocusedSelectionMac.cpp)
     # Vision framework OCR backend (macOS always has one, no bundle cost).
     target_sources(TransAI PRIVATE src/ocr/VisionOcrEngine.mm)
     target_compile_definitions(TransAI PRIVATE TRANSAI_OCR_BACKEND_VISION)
@@ -373,10 +372,9 @@ IF (CMAKE_SYSTEM_NAME MATCHES "Windows")
         user32
         )
 ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Linux")
-    pkg_check_modules(XTST REQUIRED xtst)
     # Wayland screenshot capture goes through xdg-desktop-portal over D-Bus.
     find_package(Qt6 REQUIRED COMPONENTS DBus)
-    target_include_directories(TransAI PRIVATE ${X11_INCLUDE_DIR} ${XTST_INCLUDE_DIRS})
+    target_include_directories(TransAI PRIVATE ${X11_INCLUDE_DIR})
 
     target_link_libraries(TransAI
         PRIVATE
@@ -386,7 +384,6 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Linux")
 
         qhotkey
         ${X11_LIBRARIES}
-        ${XTST_LIBRARIES}
         )
 
 ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
@@ -397,6 +394,8 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
 
         qhotkey
         ${APP_SERVICES_LIBRARY}
+        ${CORE_FOUNDATION_LIBRARY}
+        Qt6::Concurrent
         ${SECURITY_LIBRARY}
         ${VISION_LIBRARY}
         )

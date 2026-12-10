@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 
@@ -10,6 +11,7 @@
 #include "vision/VisionModelCapability.h"
 #include "PropertyMacros.h"
 
+class QJsonObject;
 class SecretStore;
 
 class Setting : public QObject
@@ -20,8 +22,10 @@ class Setting : public QObject
     // normalizedDisplayLanguage). QML's I18n singleton reads it and swaps
     // every bound string live, so no restart is needed after a change.
     Q_PROPERTY_AUTO(QString, displayLanguage);
-    Q_PROPERTY_AUTO(QString, openaiApiServer);
-    Q_PROPERTY_AUTO(QString, openaiApiKey);
+    Q_PROPERTY(QString openaiApiServer READ openaiApiServer WRITE openaiApiServer NOTIFY openaiApiServerChanged)
+    Q_PROPERTY(QString openaiApiKey READ openaiApiKey WRITE openaiApiKey NOTIFY openaiApiKeyChanged)
+    Q_PROPERTY(bool acceptsApiKey READ acceptsApiKey NOTIFY openaiApiServerChanged)
+    Q_PROPERTY(bool apiKeyReadFailed READ apiKeyReadFailed NOTIFY openaiApiKeyChanged)
     Q_PROPERTY_AUTO(QString, openaiModel);
     Q_PROPERTY_AUTO(QString, ollamaApiServer);
     Q_PROPERTY_AUTO(QString, ollamaModel);
@@ -109,10 +113,13 @@ public:
         }
         return _openaiApiServer.trimmed().isEmpty() ? ProviderDefaults::openAiApiServer() : _openaiApiServer;
     }
-    // Ollama ignores API keys; the single stored key always belongs to the
-    // OpenAI-compatible provider. Trimmed so a pasted key with stray
-    // whitespace is never sent (or stored) verbatim.
-    QString apiKey() const { return _openaiApiKey.trimmed(); }
+    QString openaiApiServer() const { return _openaiApiServer; }
+    void openaiApiServer(const QString& server);
+    QString openaiApiKey() const;
+    void openaiApiKey(const QString& key);
+    bool acceptsApiKey() const { return !m_serverOrigin.isEmpty(); }
+    bool apiKeyReadFailed() const { return m_readFailed && m_serverOrigin == m_keyOrigin; }
+    QString apiKey() const { return ProviderDefaults::isOllamaProvider(_provider) ? QString() : openaiApiKey(); }
     QString model() const
     {
         if (ProviderDefaults::isOllamaProvider(_provider)) {
@@ -122,7 +129,7 @@ public:
     }
     QString provider() const { return _provider; }
 
-    bool apiKeyStoredSecurely() const { return m_apiKeyStoredSecurely; }
+    bool apiKeyStoredSecurely() const { return m_source == Source::Store && !openaiApiKey().isEmpty(); }
 
     int defaultWindowWidth() const { return kDefaultWindowWidth; }
     int defaultWindowHeight() const { return kDefaultWindowHeight; }
@@ -163,23 +170,29 @@ public:
 
 signals:
     void providerChanged();
+    void openaiApiServerChanged();
+    void openaiApiKeyChanged();
     void apiKeyStoredSecurelyChanged();
 
 private:
     QString _provider;
     QString m_configPath;
     std::unique_ptr<SecretStore> m_secretStore;
-    void setApiKeyStoredSecurely(bool storedSecurely);
-
-    // Set by loadConfig() when a plaintext API key was migrated into the
-    // secret store; the constructor then re-saves to drop the plaintext.
-    bool m_apiKeyMigratedToStore = false;
-    // Last API key value actually written to (or read from) the secret store.
-    // updateConfig() skips the keychain round-trip when the key is unchanged:
-    // it runs on every settings edit, and a keychain write per keystroke is
-    // both slow and (with some backends) a blocking prompt.
-    QString m_lastStoredApiKey;
-    bool m_apiKeyStoredSecurely = false;
+    // A missing marker in old configs allows a one-time legacy store lookup.
+    // An explicit marker makes exactly one location authoritative, even if
+    // the other contains a stale key after a failed rotation or removal.
+    enum class Source { Legacy, Store, Config };
+    Source m_source = Source::Config;
+    QString _openaiApiServer;
+    QString m_serverOrigin;
+    QString m_keyOrigin;
+    QString m_key;
+    bool m_legacySlot = false;
+    bool m_readFailed = false;
+    QStringList m_retiredSlots;
+    QString credentialSlot() const;
+    void saveConfig(QJsonObject settings);
+    bool writeConfigFile(QJsonObject& settings) const;
 };
 
 #endif // SETTING_H

@@ -14,6 +14,10 @@ class FakeSecretStore : public SecretStore
 {
 public:
     bool available = true;
+    bool failRead = false;
+    bool failWrite = false;
+    bool discardWrite = false;
+    bool failRemove = false;
     QHash<QString, QString> values;
     // Counts how often the keychain is touched: saveConfig() runs on every
     // settings edit, so unchanged keys must not round-trip to the backend.
@@ -21,21 +25,32 @@ public:
     int readCount = 0;
     int removeCount = 0;
 
-    bool isAvailable() override { return available; }
-    QString read(const QString& key) override
+    ReadResult read(const QString& key) override
     {
         ++readCount;
-        return values.value(key);
+        if (!available || failRead) {
+            return {Status::Error};
+        }
+        const auto it = values.constFind(key);
+        return it == values.cend() ? ReadResult{Status::Absent} : ReadResult{Status::Present, it.value()};
     }
     bool write(const QString& key, const QString& value) override
     {
         ++writeCount;
-        values.insert(key, value);
+        if (!available || failWrite) {
+            return false;
+        }
+        if (!discardWrite) {
+            values.insert(key, value);
+        }
         return true;
     }
     bool remove(const QString& key) override
     {
         ++removeCount;
+        if (!available || failRemove) {
+            return false;
+        }
         values.remove(key);
         return true;
     }
@@ -64,6 +79,14 @@ private slots:
     void unchangedKeySkipsKeychainWrite();
     void failedKeychainWriteIsRetriedOnNextSave();
     void legacyTopLevelKeysAreMigrated();
+    void readFailurePreservesStoredKey();
+    void unreadableLegacyKeyPreservesBinding();
+    void failedRotationNeverResurrectsStaleKey();
+    void explicitClearAfterFailedReadSurvivesRestart();
+    void migrationRequiresVerifiedWrite();
+    void failedLegacyMigrationStaysSecure();
+    void endpointChangesGateRequests();
+    void partiallyMigratedEndpointsAreNotMixed();
     void newerConfigVersionIsTolerated();
     void windowGeometryIsClampedToSharedBounds();
 
@@ -148,7 +171,15 @@ void TestSetting::secretStoreWinsOverConfigPlaintext()
     const Setting setting(nullptr, std::move(fake));
     // The keychain value wins over the config plaintext.
     QCOMPARE(setting.openaiApiKey(), QStringLiteral("sk-store"));
-    QCOMPARE(store->values.value(QStringLiteral("openaiApiKey")), QStringLiteral("sk-store"));
+    QVERIFY(!store->values.key(QStringLiteral("sk-store")).isEmpty());
+    QVERIFY(!store->values.contains(QStringLiteral("openaiApiKey")));
+    QVERIFY(readConfig().value("openaiApiKey").toString().isEmpty());
+    // A stale global slot reintroduced by an older client no longer wins.
+    store->values.insert(QStringLiteral("openaiApiKey"), QStringLiteral("different"));
+    auto next = std::make_unique<FakeSecretStore>();
+    next->values = store->values;
+    const Setting restarted(nullptr, std::move(next));
+    QCOMPARE(restarted.apiKey(), QStringLiteral("sk-store"));
 }
 
 void TestSetting::plaintextKeyMigratedAndCleared()
@@ -161,7 +192,7 @@ void TestSetting::plaintextKeyMigratedAndCleared()
     const Setting setting(nullptr, std::move(fake));
     QCOMPARE(setting.openaiApiKey(), QStringLiteral("sk-plain"));
     // Migrated into the store …
-    QCOMPARE(store->values.value(QStringLiteral("openaiApiKey")), QStringLiteral("sk-plain"));
+    QVERIFY(!store->values.key(QStringLiteral("sk-plain")).isEmpty());
     // … and the constructor's re-save dropped the plaintext from the file.
     const QJsonObject obj = readConfig();
     QCOMPARE(obj.value(QStringLiteral("openaiApiKey")).toString(), QString());
@@ -179,7 +210,7 @@ void TestSetting::saveWritesStoreAndDropsPlaintext()
         setting.openaiApiKey(QStringLiteral("sk-new"));
         setting.updateConfig();
         QCOMPARE(readConfig().value(QStringLiteral("openaiApiKey")).toString(), QString());
-        QCOMPARE(store->values.value(QStringLiteral("openaiApiKey")), QStringLiteral("sk-new"));
+        QVERIFY(!store->values.key(QStringLiteral("sk-new")).isEmpty());
         // The store is owned by Setting; snapshot before it is destroyed.
         storedValues = store->values;
     }
@@ -228,7 +259,7 @@ void TestSetting::emptyKeyRemovesFromStore()
 
     setting.openaiApiKey(QString());
     setting.updateConfig();
-    QVERIFY(!store->values.contains(QStringLiteral("openaiApiKey")));
+    QVERIFY(store->values.isEmpty());
     QCOMPARE(readConfig().value(QStringLiteral("openaiApiKey")).toString(), QString());
 }
 
@@ -272,7 +303,7 @@ void TestSetting::failedKeychainWriteIsRetriedOnNextSave()
     store->available = true;
     setting.updateConfig();
     QVERIFY(setting.apiKeyStoredSecurely());
-    QCOMPARE(store->values.value(QStringLiteral("openaiApiKey")), QStringLiteral("sk-retry"));
+    QVERIFY(!store->values.key(QStringLiteral("sk-retry")).isEmpty());
     QCOMPARE(readConfig().value(QStringLiteral("openaiApiKey")).toString(), QString());
 }
 
@@ -293,6 +324,205 @@ void TestSetting::legacyTopLevelKeysAreMigrated()
     QCOMPARE(setting.openaiModel(), QStringLiteral("legacy-model"));
     // Version-2 keys win over the legacy leftovers.
     QCOMPARE(setting.apiServer(), QStringLiteral("https://legacy.example.com"));
+}
+
+void TestSetting::readFailurePreservesStoredKey()
+{
+    auto fake = std::make_unique<FakeSecretStore>();
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    setting.openaiApiKey("stored-key");
+    setting.updateConfig();
+    QVERIFY(setting.loadConfig()); // Previously read successfully.
+    store->failRead = true;
+    QVERIFY(setting.loadConfig());
+    QVERIFY(setting.apiKeyReadFailed());
+    setting.targetLanguage("Japanese");
+    setting.updateConfig();
+    QVERIFY(readConfig().value("openaiApiKeyInSecretStore").toBool());
+    QVERIFY(readConfig().value("openaiApiKey").toString().isEmpty());
+    QCOMPARE(store->writeCount, 1);
+    QCOMPARE(store->removeCount, 0);
+
+    auto recovered = std::make_unique<FakeSecretStore>();
+    recovered->values = store->values;
+    const Setting restarted(nullptr, std::move(recovered));
+    QCOMPARE(restarted.apiKey(), QStringLiteral("stored-key"));
+    QCOMPARE(restarted.targetLanguage(), QStringLiteral("Japanese"));
+}
+
+void TestSetting::unreadableLegacyKeyPreservesBinding()
+{
+    writeConfig(R"({"openaiApiServer":"https://before.example","configVersion":2})");
+    auto fake = std::make_unique<FakeSecretStore>();
+    fake->values.insert("openaiApiKey", "before-key");
+    fake->failRead = true;
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    setting.openaiApiServer("https://after.example");
+    setting.updateConfig();
+    QCOMPARE(store->writeCount, 0);
+    QCOMPARE(store->removeCount, 0);
+
+    auto recovered = std::make_unique<FakeSecretStore>();
+    recovered->values = store->values;
+    Setting restarted(nullptr, std::move(recovered));
+    QVERIFY(restarted.apiKey().isEmpty());
+    restarted.openaiApiServer("https://before.example:443/models");
+    QCOMPARE(restarted.apiKey(), QStringLiteral("before-key"));
+}
+
+void TestSetting::failedRotationNeverResurrectsStaleKey()
+{
+    auto fake = std::make_unique<FakeSecretStore>();
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    setting.openaiApiKey("obsolete");
+    setting.updateConfig();
+
+    store->failWrite = true;
+    setting.openaiApiKey("replacement");
+    setting.updateConfig();
+    QVERIFY(!store->values.key(QStringLiteral("obsolete")).isEmpty());
+    QCOMPARE(readConfig().value("openaiApiKey").toString(), QStringLiteral("replacement"));
+
+    auto second = std::make_unique<FakeSecretStore>();
+    second->values = store->values;
+    second->failWrite = true;
+    auto* recovered = second.get();
+    Setting restarted(nullptr, std::move(second));
+    QCOMPARE(restarted.apiKey(), QStringLiteral("replacement"));
+    QVERIFY(!restarted.apiKeyStoredSecurely());
+    recovered->failWrite = false;
+    restarted.updateConfig();
+    QVERIFY(restarted.apiKeyStoredSecurely());
+    QVERIFY(readConfig().value("openaiApiKey").toString().isEmpty());
+    QVERIFY(restarted.loadConfig());
+    QCOMPARE(restarted.apiKey(), QStringLiteral("replacement"));
+}
+
+void TestSetting::explicitClearAfterFailedReadSurvivesRestart()
+{
+    writeConfig(R"({"configVersion":2,"openaiApiKeyInSecretStore":true})");
+    auto fake = std::make_unique<FakeSecretStore>();
+    fake->values.insert("openaiApiKey", "revoked");
+    fake->failRead = true;
+    fake->failRemove = true;
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    QVERIFY(setting.apiKeyReadFailed());
+    QVERIFY(setting.openaiApiKey().isEmpty());
+    // Exercise the Q_PROPERTY write, exactly as the UI clears an already
+    // blank field after a cold-start read failure.
+    QVERIFY(setting.setProperty("openaiApiKey", QString()));
+    setting.updateConfig();
+    QCOMPARE(store->removeCount, 1);
+    QCOMPARE(store->values.value("openaiApiKey"), QStringLiteral("revoked"));
+
+    auto second = std::make_unique<FakeSecretStore>();
+    second->values = store->values;
+    second->failRemove = true;
+    auto* recovered = second.get();
+    Setting restarted(nullptr, std::move(second));
+    QVERIFY(restarted.apiKey().isEmpty());
+    QVERIFY(!restarted.apiKeyReadFailed());
+    QCOMPARE(recovered->readCount, 0);
+    recovered->failRemove = false;
+    restarted.updateConfig();
+    QVERIFY(recovered->values.isEmpty());
+    QVERIFY(restarted.loadConfig());
+    QVERIFY(restarted.apiKey().isEmpty());
+}
+
+void TestSetting::migrationRequiresVerifiedWrite()
+{
+    writeConfig(R"({"configVersion":2,"openaiApiKeyInSecretStore":false,"openaiApiKey":"preferred"})");
+    auto fake = std::make_unique<FakeSecretStore>();
+    fake->values.insert("openaiApiKey", "stale");
+    fake->discardWrite = true; // Reports success but read-back differs.
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    QCOMPARE(setting.apiKey(), QStringLiteral("preferred"));
+    QVERIFY(!setting.apiKeyStoredSecurely());
+    QCOMPARE(readConfig().value("openaiApiKey").toString(), QStringLiteral("preferred"));
+    store->discardWrite = false;
+    setting.updateConfig();
+    QVERIFY(setting.apiKeyStoredSecurely());
+    QVERIFY(readConfig().value("openaiApiKey").toString().isEmpty());
+}
+
+void TestSetting::failedLegacyMigrationStaysSecure()
+{
+    writeConfig(R"({"configVersion":2,"openaiApiKeyInSecretStore":true})");
+    auto fake = std::make_unique<FakeSecretStore>();
+    fake->values.insert("openaiApiKey", "secure-original");
+    fake->failWrite = true;
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    setting.updateConfig();
+    QCOMPARE(setting.apiKey(), QStringLiteral("secure-original"));
+    QVERIFY(setting.apiKeyStoredSecurely());
+    QCOMPARE(store->values.value("openaiApiKey"), QStringLiteral("secure-original"));
+    QVERIFY(readConfig().value("openaiApiKey").toString().isEmpty());
+    QVERIFY(readConfig().value("openaiApiKeyInSecretStore").toBool());
+
+    auto next = std::make_unique<FakeSecretStore>();
+    next->values = store->values;
+    const Setting restarted(nullptr, std::move(next));
+    QCOMPARE(restarted.apiKey(), QStringLiteral("secure-original"));
+    QVERIFY(restarted.apiKeyStoredSecurely());
+}
+
+void TestSetting::endpointChangesGateRequests()
+{
+    auto fake = std::make_unique<FakeSecretStore>();
+    auto* store = fake.get();
+    Setting setting(nullptr, std::move(fake));
+    setting.openaiApiServer("https://Custom.Example/v1");
+    setting.openaiApiKey("  key-for-custom  ");
+    setting.updateConfig();
+    setting.openaiApiServer("https://custom.example:443/anything?x=y");
+    QCOMPARE(setting.apiKey(), QStringLiteral("key-for-custom"));
+    setting.applyProviderConfig("ollama");
+    QVERIFY(setting.apiKey().isEmpty());
+    setting.applyProviderConfig("openai");
+    QCOMPARE(setting.apiKey(), QStringLiteral("key-for-custom"));
+
+    const QStringList mismatches{ "http://custom.example:443", "https://custom.example:444", "https://new.example",
+                                   "https://custom.example@new.example", "relative/path", "" };
+    for (const auto& address : mismatches) {
+        setting.openaiApiServer(address);
+        QVERIFY(setting.apiKey().isEmpty());
+        QVERIFY(setting.openaiApiKey().isEmpty());
+        setting.updateConfig();
+    }
+    QCOMPARE(setting.apiServer(), setting.defaultOpenAiApiServer()); // fallback, but no key
+    QCOMPARE(store->writeCount, 1);
+    QCOMPARE(store->removeCount, 0);
+    QVERIFY(setting.loadConfig());
+    QVERIFY(setting.apiKey().isEmpty());
+    setting.openaiApiServer("https://custom.example");
+    QCOMPARE(setting.apiKey(), QStringLiteral("key-for-custom"));
+
+    setting.openaiApiServer("https://new.example");
+    setting.openaiApiKey("key-for-new");
+    setting.updateConfig();
+    QVERIFY(setting.loadConfig());
+    QCOMPARE(setting.apiKey(), QStringLiteral("key-for-new"));
+    setting.openaiApiServer("https://custom.example");
+    QVERIFY(setting.apiKey().isEmpty());
+    QVERIFY(store->values.key(QStringLiteral("key-for-custom")).isEmpty());
+}
+
+void TestSetting::partiallyMigratedEndpointsAreNotMixed()
+{
+    writeConfig(R"({"apiServer":"http://legacy.example", "apiKey":"old-key", "openaiApiServer":"https://new.example"})");
+    Setting setting(nullptr, nullptr);
+    QCOMPARE(setting.apiServer(), QStringLiteral("https://new.example"));
+    QVERIFY(setting.apiKey().isEmpty());
+    QVERIFY(!readConfig().contains("apiKey"));
+    setting.openaiApiServer("http://legacy.example:80/v1");
+    QCOMPARE(setting.apiKey(), QStringLiteral("old-key"));
 }
 
 void TestSetting::newerConfigVersionIsTolerated()

@@ -52,6 +52,7 @@ SectionCard {
 
         TextField {
             id: serverInput
+            objectName: "apiServerInput"
             width: parent.width
             height: section.controlHeight
             text: section.defaultServerText
@@ -60,7 +61,7 @@ SectionCard {
             leftPadding: 14
             rightPadding: 14
             verticalAlignment: TextInput.AlignVCenter
-            onTextChanged: section.serverEdited()
+            onTextEdited: section.serverEdited()
 
             background: Rectangle {
                 color: serverInput.activeFocus ? section.fieldColorFocus : section.fieldColor
@@ -82,6 +83,8 @@ SectionCard {
 
             TextField {
                 id: keyInput
+                objectName: "apiKeyInput"
+                enabled: setting.acceptsApiKey
                 anchors.fill: parent
                 echoMode: keyToggle.show ? TextInput.Normal : TextInput.Password
                 passwordCharacter: "•"
@@ -90,7 +93,7 @@ SectionCard {
                 leftPadding: 14
                 rightPadding: 54
                 verticalAlignment: TextInput.AlignVCenter
-                onTextChanged: section.keyEdited()
+                onTextEdited: section.keyEdited()
 
                 background: Rectangle {
                     color: keyInput.activeFocus ? section.fieldColorFocus : section.fieldColor
@@ -125,6 +128,15 @@ SectionCard {
                     onClicked: keyToggle.show = !keyToggle.show
                 }
             }
+        }
+    }
+
+    Button {
+        visible: !section.ollama && setting.apiKeyReadFailed
+        text: I18n.t("Clear saved key")
+        onClicked: {
+            section.keyText = ""
+            section.keyEdited()
         }
     }
 

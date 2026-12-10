@@ -34,7 +34,8 @@ public:
     // Blank results are ignored.
     Q_INVOKABLE void addEntry(const QString& type, const QString& source,
                               const QString& result, const QString& targetLanguage);
-    Q_INVOKABLE void clear();
+    // On failure keep the entries visible and retryable, not merely erased from RAM.
+    Q_INVOKABLE bool clear();
 
     // Cache lookup for repeated requests: returns the stored result whose
     // source text (compared after trimming) and target language are identical,
@@ -54,7 +55,7 @@ signals:
 
 private:
     void load();
-    bool save() const;
+    bool save(const QVariantList& entries) const;
 
     QVariantList m_entries;
     QString m_storagePath;
