@@ -6,8 +6,7 @@
 
 // Thin QML-facing wrapper over QClipboard. Exposed as the "clipboard" context
 // property (see main.cpp) so views can copy result text without a selection —
-// TextEdit.copy() only covers the selected range. Distinct from ClipboardGuard,
-// which is the RAII save/restore used by selection translation.
+// TextEdit.copy() only covers the selected range.
 class ClipboardHelper : public QObject
 {
     Q_OBJECT

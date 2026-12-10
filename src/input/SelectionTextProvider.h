@@ -1,12 +1,9 @@
 #ifndef SELECTION_TEXT_PROVIDER_H
 #define SELECTION_TEXT_PROVIDER_H
 
-#include <QMetaObject>
 #include <QObject>
 
-class ClipboardGuard;
 class QProcess;
-class QTimer;
 
 class SelectionTextProvider : public QObject
 {
@@ -16,6 +13,7 @@ public:
     explicit SelectionTextProvider(QObject* parent = nullptr);
 
     Q_INVOKABLE void requestSelectedText();
+    Q_INVOKABLE void cancelRequest();
 
 signals:
     void selectedTextReady(QString text);
@@ -23,22 +21,12 @@ signals:
 
 private:
     void requestWaylandSelectedText();
-    void requestSelectedTextBySimulatedCopy();
-    // Completes a simulated copy as soon as the clipboard actually changes;
-    // the timer is only the fallback ceiling for apps that never do.
-    void completeSimulatedCopy();
-    void abortPendingCopy();
-    bool emitQtPrimarySelection();
-    void failWaylandRequest(const QString& detail = QString());
-    bool simulateCopy() const;
+    void readPrimarySelection(const QString& unavailableReason, bool trim);
+    void finishRequest(quint64 request, const QString& text, const QString& unavailableReason);
 
     QProcess* m_waylandSelectionProcess = nullptr;
 
-    // In-flight simulated-copy state (X11/Windows/macOS path).
-    ClipboardGuard* m_clipboardGuard = nullptr;
-    QTimer* m_clipboardWaitTimer = nullptr;
-    QMetaObject::Connection m_clipboardConnection;
-    QString m_copyMarker;
+    quint64 m_request = 0;
 };
 
 #endif // SELECTION_TEXT_PROVIDER_H
