@@ -1,9 +1,8 @@
 #include <QtTest>
-#include <QTcpServer>
-#include <QTcpSocket>
 
 #include <QImage>
 
+#include "ScriptedHttpServer.h"
 #include "translation/TranslationService.h"
 #include "vision/VisionTranslationService.h"
 
@@ -17,90 +16,6 @@ QByteArray sseDelta(const QString& content)
 {
     return "data: {\"choices\":[{\"delta\":{\"content\":\"" + content.toUtf8() + "\"}}]}\n\n";
 }
-
-struct ScriptedResponse {
-    int statusCode = 200;
-    QByteArray reason = "OK";
-    QByteArray contentType = "text/event-stream";
-    QByteArray body;
-    // Never respond (used to keep a request in flight for the abort test).
-    bool hang = false;
-};
-
-// Minimal HTTP/1.1 server: reads one request per connection (headers +
-// Content-Length body), records the body, then plays back the next scripted
-// response. Responses are sent with "Connection: close" so every request is
-// its own connection.
-class FakeChatServer : public QObject
-{
-    Q_OBJECT
-public:
-    QList<ScriptedResponse> responses;
-    QList<QByteArray> receivedBodies;
-
-    bool start()
-    {
-        connect(&m_server, &QTcpServer::newConnection, this, [this]() {
-            QTcpSocket* socket = m_server.nextPendingConnection();
-            socket->setParent(this);
-            connect(socket, &QTcpSocket::readyRead, this, [this, socket]() { feed(socket); });
-            connect(socket, &QTcpSocket::disconnected, socket, &QTcpSocket::deleteLater);
-        });
-        return m_server.listen(QHostAddress::LocalHost, 0);
-    }
-
-    int port() const { return static_cast<int>(m_server.serverPort()); }
-
-private:
-    void feed(QTcpSocket* socket)
-    {
-        QByteArray& buffer = m_buffers[socket];
-        buffer += socket->readAll();
-
-        const int headerEnd = buffer.indexOf("\r\n\r\n");
-        if (headerEnd < 0) {
-            return;
-        }
-        const QByteArray header = buffer.left(headerEnd);
-
-        int contentLength = 0;
-        const QList<QByteArray> lines = header.split('\n');
-        for (const QByteArray& line : lines) {
-            const QByteArray trimmed = line.trimmed();
-            if (trimmed.toLower().startsWith("content-length:")) {
-                contentLength = trimmed.mid(15).trimmed().toInt();
-            }
-        }
-        if (buffer.size() < headerEnd + 4 + contentLength) {
-            return; // body not fully arrived yet
-        }
-
-        const QByteArray requestBody = buffer.mid(headerEnd + 4, contentLength);
-        const int index = static_cast<int>(receivedBodies.size());
-        receivedBodies.push_back(requestBody);
-        m_buffers.remove(socket);
-
-        if (index >= responses.size()) {
-            socket->disconnectFromHost();
-            return;
-        }
-        const ScriptedResponse& response = responses.at(index);
-        if (response.hang) {
-            return; // keep the connection open without answering
-        }
-
-        QByteArray head = "HTTP/1.1 " + QByteArray::number(response.statusCode) + " " + response.reason
-            + "\r\nContent-Type: " + response.contentType
-            + "\r\nContent-Length: " + QByteArray::number(response.body.size())
-            + "\r\nConnection: close\r\n\r\n";
-        socket->write(head + response.body);
-        socket->flush();
-        socket->disconnectFromHost();
-    }
-
-    QTcpServer m_server;
-    QHash<QTcpSocket*, QByteArray> m_buffers;
-};
 
 void translateOllama(TranslationService& service, const QString& apiServer,
                      const QString& text = QStringLiteral("hello"))
@@ -117,6 +32,10 @@ class TestStreamingChatClient : public QObject
 
 private slots:
     void streamsContentToFinished();
+    void incompleteFinish_data();
+    void incompleteFinish();
+    void interruptIncompleteReply_data();
+    void interruptIncompleteReply();
     void retriesWithoutThinkingParamsOnRejection();
     void surfacesServerErrorPayload();
     void mapsUnparseableServerError();
@@ -144,6 +63,116 @@ void TestStreamingChatClient::streamsContentToFinished()
     QCOMPARE(failedSpy.count(), 0);
     QCOMPARE(finishedSpy.takeFirst().at(0).toString(), QStringLiteral("Hello world"));
     QCOMPARE(server.receivedBodies.size(), 1);
+    QVERIFY(!service.isRequesting());
+}
+
+void TestStreamingChatClient::incompleteFinish_data()
+{
+    QTest::addColumn<QByteArray>("body");
+    QTest::addColumn<QString>("partial");
+    QTest::addColumn<QString>("reason");
+    QTest::addColumn<bool>("useVision");
+    const QString limit = QStringLiteral("Translation incomplete: the model reached its output limit");
+    const QString filter = QStringLiteral("Translation incomplete: the provider filtered the response");
+    QTest::newRow("text with final delta")
+        << (sseDelta("one") + R"(data: {"choices":[{"delta":{"content":" two<"},"finish_reason":"length"}]})"
+            + "\n\ndata: [DONE]\n\n") << QStringLiteral("one two<") << limit << false;
+    QTest::newRow("separate vision filter")
+        << (sseDelta("visible") + R"(data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]})")
+        << QStringLiteral("visible") << filter << true;
+    QTest::newRow("empty filter")
+        << QByteArray("data: {\"choices\":[{\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n")
+        << QString() << filter << false;
+}
+
+void TestStreamingChatClient::incompleteFinish()
+{
+    QFETCH(QByteArray, body);
+    QFETCH(QString, partial);
+    QFETCH(QString, reason);
+    QFETCH(bool, useVision);
+    FakeChatServer server;
+    QVERIFY(server.start());
+    server.responses << ScriptedResponse{200, "OK", "text/event-stream", body, false}
+                     << ScriptedResponse{200, "OK", "text/event-stream", sseDelta("next"), false};
+    const QString endpoint = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+    TranslationService text;
+    VisionTranslationService vision;
+    StreamingChatClient* client = useVision ? static_cast<StreamingChatClient*>(&vision) : &text;
+    QSignalSpy incomplete(client, &StreamingChatClient::translationIncomplete);
+    QSignalSpy finished(client, &StreamingChatClient::translationFinished);
+    QSignalSpy failed(client, &StreamingChatClient::translationFailed);
+    QSignalSpy stopped(client, &StreamingChatClient::translationStopped);
+
+    auto translate = [&] {
+        if (useVision) {
+            QImage image(32, 24, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            vision.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                                  endpoint, {}, QStringLiteral("llava"), 1600, 85);
+        } else {
+            translateOllama(text, endpoint);
+        }
+    };
+    // Starting from the terminal callback must not lose the new reply to
+    // cleanup for the old one, nor replay the old answer as a success.
+    connect(client, &StreamingChatClient::translationIncomplete, this, [&] {
+        QVERIFY(!client->isRequesting());
+        QCOMPARE(client->responseData(), partial);
+        translate();
+    });
+    translate();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+    QCOMPARE(incomplete.count(), 1);
+    QCOMPARE(incomplete.first().at(0).toString(), partial);
+    QCOMPARE(incomplete.first().at(1).toString(), reason);
+    QCOMPARE(finished.first().at(0).toString(), QStringLiteral("next"));
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(stopped.count(), 0);
+    QCOMPARE(server.receivedBodies.size(), 2);
+}
+
+void TestStreamingChatClient::interruptIncompleteReply_data()
+{
+    QTest::addColumn<bool>("replace");
+    QTest::newRow("cancel") << false;
+    QTest::newRow("replace") << true;
+}
+
+void TestStreamingChatClient::interruptIncompleteReply()
+{
+    QFETCH(bool, replace);
+    FakeChatServer server;
+    QVERIFY(server.start());
+    server.responses << ScriptedResponse{200, "OK", "text/event-stream",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"old\"},\"finish_reason\":\"length\"}]}\n\n", false}
+                     << ScriptedResponse{200, "OK", "text/event-stream", sseDelta("new"), false};
+    TranslationService service;
+    const QString endpoint = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+    QSignalSpy incomplete(&service, &StreamingChatClient::translationIncomplete);
+    QSignalSpy finished(&service, &StreamingChatClient::translationFinished);
+    QSignalSpy failed(&service, &StreamingChatClient::translationFailed);
+    QSignalSpy stopped(&service, &StreamingChatClient::translationStopped);
+    connect(&service, &StreamingChatClient::responseDataChanged, this, [&] {
+        if (service.responseData() == QStringLiteral("old")) {
+            if (replace) {
+                translateOllama(service, endpoint);
+            } else {
+                service.abort();
+            }
+        }
+    });
+    translateOllama(service, endpoint);
+    if (replace) {
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+        QCOMPARE(finished.first().at(0).toString(), QStringLiteral("new"));
+        QCOMPARE(stopped.count(), 0);
+    } else {
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.count(), 1, 5000);
+        QCOMPARE(finished.count(), 0);
+    }
+    QCOMPARE(incomplete.count(), 0);
+    QCOMPARE(failed.count(), 0);
     QVERIFY(!service.isRequesting());
 }
 

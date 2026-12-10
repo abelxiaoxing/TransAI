@@ -55,6 +55,9 @@ void StreamParser::reset()
 void StreamParser::mergeInto(StreamParseResult& target, const StreamParseResult& extra)
 {
     target.content += extra.content;
+    if (!extra.incompleteReason.isEmpty() && target.incompleteReason.isEmpty()) {
+        target.incompleteReason = extra.incompleteReason;
+    }
     if (extra.hasError) {
         target.hasError = true;
         if (!extra.errorMessage.isEmpty()) {
@@ -95,17 +98,21 @@ StreamParseResult StreamParser::flush()
         result = parseEvent(trimmed);
     }
 
+    releaseHeldText(result.content);
+    return result;
+}
+
+void StreamParser::releaseHeldText(QString& content)
+{
     // End of stream: the withheld tail can no longer be a tag. Outside a
     // think block it is ordinary content and must be released; inside one it
     // is reasoning from an unclosed block and stays dropped.
     if (!m_tagHold.isEmpty()) {
         if (!m_inThinkBlock) {
-            result.content += m_tagHold;
+            content += m_tagHold;
         }
         m_tagHold.clear();
     }
-
-    return result;
 }
 
 QString StreamParser::filterThinkBlocks(QString content)
@@ -246,6 +253,15 @@ StreamParseResult StreamParser::parseEventPayload(const QByteArray& payload)
         // Strip reasoning blocks that models emit in the content stream even
         // when suppression was requested (last-resort output-level filter).
         result.content = filterThinkBlocks(delta.value("content").toString());
+        const QString finishReason = choice.value("finish_reason").toString();
+        if (finishReason == QLatin1String("length")) {
+            result.incompleteReason = QStringLiteral("Translation incomplete: the model reached its output limit");
+        } else if (finishReason == QLatin1String("content_filter")) {
+            result.incompleteReason = QStringLiteral("Translation incomplete: the provider filtered the response");
+        }
+        if (!result.incompleteReason.isEmpty()) {
+            releaseHeldText(result.content);
+        }
     }
 
     return result;

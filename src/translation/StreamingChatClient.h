@@ -45,9 +45,10 @@ signals:
     void responseErrorChanged();
     void isRequestingChanged();
 
-    // Exactly one of Finished/Failed/Stopped is emitted per request.
+    // Finished, Incomplete, Failed and Stopped are mutually exclusive.
     void translationStarted();
     void translationFinished(QString result);
+    void translationIncomplete(QString partial, QString reason);
     void translationFailed(QString error);
     void translationStopped();
 
@@ -78,7 +79,9 @@ protected:
 private:
     void sendPendingRequest();
     void cancelCurrentRequest();
-    void handleStreamData(QNetworkReply* reply);
+    // False if a callback replaced/stopped this reply, or the provider ended
+    // it with a partial answer. In either case finished must not proceed.
+    bool applyStreamResult(QNetworkReply* reply, const StreamParseResult& result);
     void setResponseData(const QString& responseData);
     // In-place append: avoids copying the whole accumulated response for every
     // streamed chunk (setResponseData() stays the reset path).

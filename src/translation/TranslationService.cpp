@@ -4,6 +4,7 @@
 
 #include "providers/ProviderDefaults.h"
 #include "providers/ProviderEndpointBuilder.h"
+#include "providers/ProviderRequest.h"
 #include "providers/ThinkingPolicy.h"
 #include "translation/PromptBuilder.h"
 
@@ -66,14 +67,8 @@ TranslationService::PendingRequest TranslationService::buildPendingRequest(const
     thinkingPolicy.directAnswerHint = true;
 
     PendingRequest pending;
-    pending.networkRequest = QNetworkRequest(
-        ProviderEndpointBuilder::buildChatCompletionUrl(request.apiServer, request.provider));
-    pending.networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    pending.networkRequest.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    if (!ProviderDefaults::isOllamaProvider(request.provider)) {
-        pending.networkRequest.setRawHeader(
-            "Authorization", QString("Bearer %1").arg(request.apiKey.trimmed()).toUtf8());
-    }
+    pending.networkRequest = ProviderRequest::json(
+        ProviderEndpointBuilder::buildChatCompletionUrl(request.apiServer, request.provider), request.provider, request.apiKey);
 
     const QJsonValue messages = PromptBuilder::buildMessages(request, thinkingPolicy);
 

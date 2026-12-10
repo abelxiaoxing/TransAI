@@ -33,8 +33,11 @@ StreamingChatClient::StreamingChatClient(QObject* parent)
         // handler sees OperationCanceledError, prefers the recorded error and
         // emits translationFailed (a user abort() disconnects first, so the
         // two paths never mix).
+        QNetworkReply* reply = m_reply;
         setResponseError(QStringLiteral("Translation timed out: the server took too long to respond"));
-        m_reply->abort();
+        if (m_reply == reply) {
+            reply->abort();
+        }
     });
 }
 
@@ -104,7 +107,9 @@ void StreamingChatClient::sendPendingRequest()
     m_overallTimeout->start();
 
     connect(currentReply, &QNetworkReply::readyRead, this, [this, currentReply]() {
-        handleStreamData(currentReply);
+        if (m_reply == currentReply) {
+            applyStreamResult(currentReply, m_streamParser.appendChunk(currentReply->readAll()));
+        }
     });
     connect(currentReply, &QNetworkReply::finished, this, [this, currentReply]() {
         if (m_reply != currentReply) {
@@ -115,11 +120,8 @@ void StreamingChatClient::sendPendingRequest()
 
         // Final read plus the buffered tail, merged into a single result.
         const StreamParseResult result = m_streamParser.consume(currentReply->readAll());
-        if (!result.content.isEmpty()) {
-            appendResponseData(result.content);
-        }
-        if (result.hasError && !result.errorMessage.isEmpty()) {
-            setResponseError(result.errorMessage);
+        if (!applyStreamResult(currentReply, result)) {
+            return;
         }
 
         // When a strict endpoint rejects the automatic thinking fields as
@@ -135,6 +137,9 @@ void StreamingChatClient::sendPendingRequest()
             m_pendingRequest.body = m_pendingRequest.bodyWithoutThinking;
             m_streamParser.reset();
             setResponseError("");
+            if (m_reply != currentReply) {
+                return;
+            }
             currentReply->deleteLater();
             m_reply = nullptr;
             sendPendingRequest();
@@ -142,6 +147,9 @@ void StreamingChatClient::sendPendingRequest()
         }
 
         setIsRequesting(false);
+        if (m_reply != currentReply) {
+            return;
+        }
 
         QString terminalError;
         bool succeeded = false;
@@ -165,16 +173,21 @@ void StreamingChatClient::sendPendingRequest()
                 : m_responseError;
         }
 
-        if (succeeded) {
-            emit translationFinished(m_responseData);
-        } else {
+        if (!succeeded) {
             terminalError = decorateFailureMessage(terminalError);
             setResponseError(terminalError);
-            emit translationFailed(terminalError);
+            if (m_reply != currentReply) {
+                return;
+            }
         }
 
         currentReply->deleteLater();
         m_reply = nullptr;
+        if (succeeded) {
+            emit translationFinished(m_responseData);
+        } else {
+            emit translationFailed(terminalError);
+        }
     });
 }
 
@@ -194,21 +207,28 @@ void StreamingChatClient::cancelCurrentRequest()
     setIsRequesting(false);
 }
 
-void StreamingChatClient::handleStreamData(QNetworkReply* reply)
+bool StreamingChatClient::applyStreamResult(QNetworkReply* reply, const StreamParseResult& result)
 {
-    if (!reply || m_reply != reply) {
-        return;
-    }
-
-    const StreamParseResult result = m_streamParser.appendChunk(reply->readAll());
     if (!result.content.isEmpty()) {
         appendResponseData(result.content);
+        if (m_reply != reply) {
+            return false;
+        }
+    }
+    if (!result.incompleteReason.isEmpty()) {
+        setIsRequesting(false);
+        if (m_reply == reply) {
+            cancelCurrentRequest(); // discard [DONE]/EOF; no retry or second terminal
+            emit translationIncomplete(m_responseData, result.incompleteReason);
+        }
+        return false;
     }
     if (result.hasError && !result.errorMessage.isEmpty()) {
         // Record the error but do not emit translationFailed here; the
         // finished handler emits exactly one terminal signal per request.
         setResponseError(result.errorMessage);
     }
+    return m_reply == reply;
 }
 
 void StreamingChatClient::setResponseData(const QString& responseData)

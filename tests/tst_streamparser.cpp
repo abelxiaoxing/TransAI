@@ -30,6 +30,7 @@ private slots:
     void consumeCombinesTailAndFlush();
     void consumeSurfacesFlushedError();
     void multipleEventsInOneChunk();
+    void incompleteFinishReasons();
     void resetClearsBuffer();
     void thinkBlockFilteredInOneChunk();
     void thinkBlockAcrossChunks();
@@ -164,6 +165,38 @@ void TestStreamParser::multipleEventsInOneChunk()
     QCOMPARE(result.content, QString("AB"));
 }
 
+void TestStreamParser::incompleteFinishReasons()
+{
+    StreamParser parser;
+    const auto length = parser.appendChunk(sseDelta("A")
+        + sseData(R"({"choices":[{"delta":{"content":"B<"},"finish_reason":"length"}]})")
+        + "data: [DONE]\n\n");
+    QVERIFY(!length.hasError);
+    QCOMPARE(length.content, QStringLiteral("AB<")); // also releases the held tag prefix
+    QCOMPARE(length.incompleteReason, QStringLiteral("Translation incomplete: the model reached its output limit"));
+
+    parser.reset();
+    const auto prefix = parser.appendChunk(sseDelta("part<"));
+    QVERIFY(prefix.incompleteReason.isEmpty());
+    const auto filtered = parser.consume(R"(data: {"choices":[{"delta":{},"finish_reason":"content_filter"}]})");
+    QVERIFY(!filtered.hasError);
+    QCOMPARE(prefix.content + filtered.content, QStringLiteral("part<"));
+    QCOMPARE(filtered.incompleteReason, QStringLiteral("Translation incomplete: the provider filtered the response"));
+
+    parser.reset();
+    const auto empty = parser.appendChunk(sseData(R"({"choices":[{"finish_reason":"content_filter"}]})"));
+    QVERIFY(!empty.hasError);
+    QVERIFY(empty.content.isEmpty());
+    QCOMPARE(empty.incompleteReason, filtered.incompleteReason);
+    QVERIFY(parser.appendChunk("data: [DONE]\n\n").incompleteReason.isEmpty());
+
+    parser.reset();
+    const auto normal = parser.consume(sseData(R"({"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]})"));
+    QVERIFY(!normal.hasError);
+    QVERIFY(normal.incompleteReason.isEmpty());
+    QCOMPARE(normal.content, QStringLiteral("OK"));
+}
+
 void TestStreamParser::resetClearsBuffer()
 {
     StreamParser parser;
@@ -258,7 +291,7 @@ void TestStreamParser::flushReleasesHeldPartialTag()
     const StreamParseResult held = heldParser.appendChunk(sseDelta("A <"));
     QCOMPARE(held.content, QString("A "));
     // Production merges the streamed part and the released tail into one
-    // answer (handleStreamData + consume), so flush() returns only the tail.
+    // answer, so flush() returns only the tail.
     const StreamParseResult flushed = heldParser.flush();
     QCOMPARE(flushed.content, QString("<"));
 }

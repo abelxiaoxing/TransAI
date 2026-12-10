@@ -8,6 +8,8 @@ struct StreamParseResult {
     QString content;
     QString errorMessage;
     bool hasError = false;
+    // A provider-declared partial answer, distinct from an error payload.
+    QString incompleteReason;
 };
 
 class StreamParser
@@ -27,6 +29,7 @@ private:
     StreamParseResult parseEventPayload(const QByteArray& payload);
     QByteArray takeNextEvent();
     QString filterThinkBlocks(QString content);
+    void releaseHeldText(QString& content);
 
     QByteArray m_buffer;
 

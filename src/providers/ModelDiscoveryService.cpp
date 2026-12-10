@@ -5,13 +5,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QNetworkRequest>
 #include <QTimer>
 
 #include "providers/ApiError.h"
 #include "providers/NetworkErrorMapper.h"
 #include "providers/ProviderDefaults.h"
 #include "providers/ProviderEndpointBuilder.h"
+#include "providers/ProviderRequest.h"
 
 namespace {
 // Whole-request cap; detection is a single small GET, so 30s is generous.
@@ -70,12 +70,8 @@ void ModelDiscoveryService::detectModels(QString apiServer, QString apiKey, QStr
 
     setIsDetecting(true);
 
-    QNetworkRequest request(ProviderEndpointBuilder::buildModelListUrl(apiServer, normalizedProvider));
-    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    if (!ProviderDefaults::isOllamaProvider(normalizedProvider)) {
-        request.setRawHeader("Authorization", QString("Bearer %1").arg(apiKey.trimmed()).toUtf8());
-    }
+    const auto request = ProviderRequest::json(ProviderEndpointBuilder::buildModelListUrl(apiServer, normalizedProvider),
+                                               normalizedProvider, apiKey);
 
     m_reply = m_networkManager->get(request);
     QNetworkReply* currentReply = m_reply;
