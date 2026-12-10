@@ -148,7 +148,7 @@ scripts/                            # Windows build/publish scripts
 ### Screenshot Translation (multimodal + OCR)
 - Trigger → hide window → capture → vision or OCR. OCR displays the recognized text, then translates with the captured target language and records a screenshot history entry with that text. A 20 s watchdog bounds the recognition phase. Vision keeps the original image available for retry until the preview is dismissed.
 - Mode routing (`AppView.effectiveScreenshotMode()`): explicit `vision`/`ocr` win; `auto` = vision when the effective screenshot model looks vision-capable, else OCR when an engine is available, else vision (which then surfaces the vision-unsupported guidance)
-- OCR backends (`src/ocr/`): **bundled RapidOCR** (PP-OCRv3 mobile det+rec on ncnn, in-process, ~13 MB of models fetched by `scripts/fetch_ocr_models.sh` into the git-ignored `res/ocr/models/`) is the default on Linux/Windows; the tesseract CLI backend remains only as a build-time fallback (`-DTRANSAI_BUNDLED_OCR=OFF`); macOS uses the Vision framework (`VNRecognizeTextRequest`, zh-Hans+en). QML always sees a valid `ocrEngine` context property. See `docs/phase-6-bundled-ocr.md` for the pipeline, the size/speed profiles and the known limitations (axis-aligned boxes only, no angle classifier)
+- OCR backends (`src/ocr/`): **bundled RapidOCR** (PP-OCRv3 mobile det+rec on ncnn, in-process, ~13 MB of models fetched by `scripts/fetch_ocr_models.sh` into the git-ignored `res/ocr/models/`) is the default on Linux/Windows; the tesseract CLI backend remains only as a build-time fallback (`-DTRANSAI_BUNDLED_OCR=OFF`); macOS uses the Vision framework (`VNRecognizeTextRequest`, zh-Hans+en). QML always sees a valid `ocrEngine` context property. See `docs/ocr.md` for the model pipeline, build options and known limitations (axis-aligned boxes only, no angle classifier).
 - OCR speed hinges on **OpenMP**: ncnn parallelises each kernel with `#pragma omp parallel for num_threads(opt.num_threads)` and this ncnn version has no fallback thread pool, so `NCNN_OPENMP=OFF` silently serialises the whole pipeline (measured: thread count made zero difference, 12-line 1080p screenshot took 2.8 s instead of 0.55 s). `CMakeLists.txt` now auto-enables it via `find_package(OpenMP)` and warns when missing; `RapidOcrEngine` caps `opt.num_threads` at 4 (`clamp(idealThreadCount, 1, 4)`, hyperthreads measure slower) and logs the value in `bundled OCR ready: ... threads: N`. The Windows publish scripts copy `libgomp-1.dll`/`vcomp140.dll` only when the built exe imports it (`Test-BinaryImportsDll` in `scripts/release-assets.ps1`)
 - Wayland capture requires xdg-desktop-portal (system UI handles region selection); X11/Windows/macOS grab every screen and open the in-app fullscreen region-selection overlay (`qml/RegionSelectorWindow.qml`, one per screen; drag = select, Esc/right-click = cancel)
 - The vision request reuses provider/server/key/model with the `screenshotVisionModel` override (empty = follow current); image payloads never touch `PromptBuilder`, and QML never sees base64
@@ -250,12 +250,10 @@ scripts/                            # Windows build/publish scripts
 
 ## Documentation References
 
-- `docs/phase-1-architecture-refactor.md` - Module split blueprint (implemented)
-- `docs/phase-2*.md` - Selection/OCR/UI blueprints (2A/2B implemented; 2C/2D superseded by phase-3/4/5)
-- `docs/phase-4-optimization-plan.md` - Post-Phase-3 optimization plan (StreamingChatClient extraction, overall timeout, streaming mock tests, history, Auto target language, geometry persistence, error re-translation, Wayland guidance, Win/macOS CI, SettingView split, SecretStore key storage, OCR loop, typed request APIs all implemented; live-translation debounce intentionally rejected)
-- `docs/phase-5-quality-hardening.md` - Post-Phase-4 hardening plan (correctness fixes, AppView split, performance, history privacy, test/CI gaps; all items implemented)
-- `docs/phase-6-bundled-ocr.md` - Bundled OCR backend (RapidOCR/PP-OCR on ncnn): pipeline, model sourcing/checksums, install layout, measured size/speed profiles, build options, limitations
-- `docs/hyprland-integration.md` - Wayland compositor notes
+- [文档索引](docs/README.md)：当前保留的项目说明、平台集成、OCR、发布和许可文档。
+- [项目说明](README.md)：用户功能和快速开始。
+- [开发规范](AGENTS.md)：源码结构、配置、测试和发布约定。
+
 
 ## Development Workflow
 

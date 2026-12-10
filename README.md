@@ -68,6 +68,11 @@ make -j$(nproc)
 
 > 💡 首次使用请在设置中填入 API Key（Ollama 无需），之后即可用全局快捷键划词或截图翻译。
 
+## 📚 文档
+
+- [文档索引](docs/README.md)：平台集成、截图 OCR、构建和发布说明。
+- [开发规范](AGENTS.md)：源码结构、配置、测试和发布约定。
+
 ---
 
 <div align="center">

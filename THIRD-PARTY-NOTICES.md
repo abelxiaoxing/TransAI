@@ -54,5 +54,4 @@ cannot silently ship without them.
   listed inside ncnn's own `LICENSE.txt` reduce to its bundled zlib-licensed
   pieces. OpenMP is not an optional optimisation here: this ncnn version has no
   fallback thread pool, so without it every layer runs serially (5x slower OCR).
-- See `docs/phase-6-bundled-ocr.md` for the OCR pipeline and why ncnn is
-  bundled instead of relying on a system OCR installation.
+- See `docs/ocr.md` for the bundled OCR backend and its build options.

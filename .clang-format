@@ -3,7 +3,7 @@
 # Deliberately NOT applied as a mass reformat: the existing sources were never
 # machine-formatted, and a whole-tree reformat would bury real changes in
 # noise. New and edited code is expected to match this file; CI does not gate on
-# it (see docs/phase-5-quality-hardening.md, Q-24).
+# it (see the project documentation index for current maintenance notes).
 BasedOnStyle: LLVM
 Language: Cpp
 
