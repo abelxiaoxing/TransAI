@@ -57,10 +57,10 @@ int main(int argc, char *argv[])
     commandLine.addVersionOption();
     const QCommandLineOption translateSelectionOption(
         QStringList {"translate-selection"},
-        "Translate the current Wayland primary selection.");
+        "Translate the current selection.");
     const QCommandLineOption translateScreenshotOption(
         QStringList {"translate-screenshot"},
-        "Capture a screenshot and translate it with a vision model.");
+        "Select a screen region and translate it using the configured screenshot mode.");
     const QCommandLineOption backgroundOption(
         QStringList {"background"},
         "Start the application in the background.");
@@ -80,19 +80,14 @@ int main(int argc, char *argv[])
         : QString();
     const QString forwardedCommand = !initialCommand.isEmpty() ? initialCommand : (startHidden ? "noop" : "show");
 
-    QString forwardError;
-    if (ApplicationCommandServer::sendCommandToRunningInstance(forwardedCommand, 500, &forwardError)) {
-        return 0;
-    }
-    qDebug() << "No running instance accepted the command:" << forwardError;
-
     ApplicationCommandServer commandServer;
-    if (!commandServer.start()) {
-        // Another instance may have started listening after our initial attempt.
-        if (ApplicationCommandServer::sendCommandToRunningInstance(forwardedCommand, 500, &forwardError)) {
-            return 0;
-        }
-        qCritical() << "Failed to start the application command server:" << commandServer.errorString();
+    switch (commandServer.startOrForward(forwardedCommand)) {
+    case ApplicationCommandServer::StartupResult::Listening:
+        break;
+    case ApplicationCommandServer::StartupResult::Forwarded:
+        return 0;
+    case ApplicationCommandServer::StartupResult::Failed:
+        qCritical() << "Failed to start or forward the application command:" << commandServer.errorString();
         return 1;
     }
 

@@ -1,17 +1,60 @@
 #include "app/ApplicationCommandServer.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QStringList>
-#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLocalSocket>
+#include <QLockFile>
 #include <QStandardPaths>
 #include <QThread>
 
 namespace {
-constexpr auto kServerBaseName = "transai-command";
+constexpr int kStartupTimeoutMs = 1500;
 constexpr qsizetype kMaximumCommandBytes = 4096;
+
+enum class ForwardResult { Sent, NoListener, AccessDenied, Failed };
+
+ForwardResult forward(const QString& name, const QByteArray& payload, QDeadlineTimer deadline, QString& error)
+{
+    QLocalSocket socket;
+    socket.connectToServer(name, QIODevice::WriteOnly);
+    if (!socket.waitForConnected(static_cast<int>(deadline.remainingTime()))) {
+        error = QStringLiteral("Cannot connect to %1: %2").arg(name, socket.errorString());
+        switch (socket.error()) {
+        case QLocalSocket::ServerNotFoundError:
+        case QLocalSocket::ConnectionRefusedError:
+            return ForwardResult::NoListener;
+        case QLocalSocket::SocketAccessError:
+            return ForwardResult::AccessDenied;
+        default:
+            // A timeout or resource error doesn't prove a stale endpoint.
+            return ForwardResult::Failed;
+        }
+    }
+
+    // Once connected, don't retry on failure: the peer may have received it.
+    if (socket.write(payload) != payload.size()) {
+        error = QStringLiteral("Cannot write to %1: %2").arg(name, socket.errorString());
+        return ForwardResult::Failed;
+    }
+    // Windows dispatches overlapped named-pipe write completions as events.
+    while (socket.bytesToWrite() > 0 && !deadline.hasExpired()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        if (socket.bytesToWrite() > 0) {
+            QThread::msleep(1);
+        }
+    }
+    if (socket.bytesToWrite() > 0) {
+        error = QStringLiteral("Timed out writing to %1").arg(name);
+        return ForwardResult::Failed;
+    }
+    socket.disconnectFromServer();
+    error.clear();
+    return ForwardResult::Sent;
+}
 }
 
 ApplicationCommandServer::ApplicationCommandServer(QObject* parent)
@@ -23,135 +66,95 @@ ApplicationCommandServer::ApplicationCommandServer(QObject* parent)
 
 ApplicationCommandServer::~ApplicationCommandServer()
 {
-    // nextPendingConnection() parents the sockets to this object, so QObject's
-    // destructor deletes them — and QLocalSocket's destructor calls
-    // disconnectFromHost(), which emits disconnected() *synchronously*. That
-    // reaches finishClient() while m_buffers has already been destroyed
-    // (members are destroyed before the QObject base). Detach the sockets first
-    // so no handler can run against a half-destroyed server.
-    const QList<QLocalSocket*> sockets = findChildren<QLocalSocket*>();
-    for (QLocalSocket* socket : sockets) {
-        disconnect(socket, nullptr, this, nullptr);
-        delete socket;
+    // m_server owns the accepted sockets; destroying them can synchronously
+    // emit disconnected() after m_buffers has been destroyed.
+    for (auto it = m_buffers.cbegin(); it != m_buffers.cend(); ++it) {
+        disconnect(it.key(), nullptr, this, nullptr);
     }
-    m_buffers.clear();
 }
 
-bool ApplicationCommandServer::sendCommandToRunningInstance(const QString& command, int timeoutMs,
-                                                           QString* error)
+ApplicationCommandServer::StartupResult ApplicationCommandServer::startOrForward(
+    const QString& command, const QString& baseName)
 {
-    auto fail = [error](const QString& reason) {
-        if (error) {
-            *error = reason;
+    QByteArray payload = command.trimmed().toUtf8();
+    if (payload.isEmpty()) {
+        m_errorString = QStringLiteral("The command is empty");
+        return StartupResult::Failed;
+    }
+    payload += '\n';
+
+    QString directory;
+    QString legacyName = baseName;
+#ifdef Q_OS_UNIX
+    directory = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (!directory.isEmpty()) {
+        legacyName = QDir(directory).filePath(baseName);
+    }
+#endif
+    if (directory.isEmpty()) {
+        directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    }
+    if (directory.isEmpty() || !QDir().mkpath(directory)) {
+        m_errorString = QStringLiteral("Cannot create per-user command directory: %1").arg(directory);
+        return StartupResult::Failed;
+    }
+    const QString path = QDir(directory).filePath(baseName);
+#ifdef Q_OS_WIN
+    // Named pipes share a machine-wide namespace. Key the name by the same
+    // per-user location as the lock (a filesystem path is not a pipe name).
+    const QString name = baseName + '-' + QString::fromLatin1(QCryptographicHash::hash(
+        path.toCaseFolded().toUtf8(), QCryptographicHash::Sha256).toHex());
+#else
+    const QString& name = path;
+#endif
+    auto lock = std::make_unique<QLockFile>(path + QStringLiteral(".lock"));
+    lock->setStaleLockTime(0); // A dead PID is stale; a long-running owner is not.
+    const QDeadlineTimer deadline(kStartupTimeoutMs);
+    do {
+        const bool elected = lock->tryLock();
+        if (!elected && lock->error() != QLockFile::LockFailedError) {
+            m_errorString = QStringLiteral("Cannot acquire instance lock: %1.lock").arg(path);
+            return StartupResult::Failed;
         }
-        return false;
-    };
 
-    if (command.trimmed().isEmpty()) {
-        return fail(QStringLiteral("the command is empty"));
-    }
-
-    const QString name = serverName();
-    QLocalSocket socket;
-    socket.connectToServer(name, QIODevice::WriteOnly);
-    if (!socket.waitForConnected(timeoutMs)) {
-        return fail(QStringLiteral("could not connect to %1 within %2 ms: %3")
-                        .arg(name)
-                        .arg(timeoutMs)
-                        .arg(socket.errorString()));
-    }
-
-    const QByteArray payload = command.trimmed().toUtf8() + '\n';
-    if (socket.write(payload) != payload.size()) {
-        return fail(QStringLiteral("could not write to %1: %2").arg(name, socket.errorString()));
-    }
-    // Flush with the event loop running instead of waitForBytesWritten(): on
-    // Windows the completion of the overlapped named-pipe write is delivered
-    // through the thread's event dispatcher, so a bare waitForBytesWritten()
-    // times out whenever the peer has not pumped its own event loop yet (a
-    // second instance launched right after the first, or a server living in the
-    // same thread). Unix domain sockets complete synchronously, which is why
-    // only Windows ever hit this.
-    QElapsedTimer timer;
-    timer.start();
-    while (socket.bytesToWrite() > 0 && timer.elapsed() < timeoutMs) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
-        if (socket.bytesToWrite() > 0) {
-            QThread::msleep(1);
+        // Also check when elected: older versions don't hold our lock.
+        ForwardResult result = forward(name, payload, deadline, m_errorString);
+        if (elected && result == ForwardResult::NoListener && name != legacyName) {
+            result = forward(legacyName, payload, deadline, m_errorString);
+            // The old unscoped pipe (or temp-dir socket) may belong to a
+            // different user. We never remove it or bind at that legacy name.
+            if (result == ForwardResult::AccessDenied) {
+                result = ForwardResult::NoListener;
+            }
         }
-    }
-    if (socket.bytesToWrite() > 0) {
-        return fail(QStringLiteral("the write to %1 did not complete within %2 ms").arg(name).arg(timeoutMs));
-    }
-
-    socket.disconnectFromServer();
-    if (error) {
-        error->clear();
-    }
-    return true;
-}
-
-bool ApplicationCommandServer::start()
-{
-    const QString name = serverName();
-
-    // Refuse to take the socket away from a live instance. Depending on the Qt
-    // version, listen() may silently unlink and rebind an existing socket file,
-    // so the check cannot be deferred to listen()'s AddressInUseError. (The
-    // primary guard is still sendCommandToRunningInstance() in main(); this
-    // covers the startup race.)
-    if (hasLiveInstance(name)) {
-        m_errorString = QStringLiteral("Another TransAI instance is already running");
-        return false;
-    }
-
-    if (m_server.listen(name)) {
-        return true;
-    }
-
-    if (m_server.serverError() != QAbstractSocket::AddressInUseError) {
-        m_errorString = m_server.errorString();
-        return false;
-    }
-
-    // A crashed process can leave a filesystem socket behind. Only remove it
-    // once a connection attempt has proved that no live instance owns it.
-    if (!QLocalServer::removeServer(name)) {
-        m_errorString = m_server.errorString();
-        return false;
-    }
-    if (!m_server.listen(name)) {
-        m_errorString = m_server.errorString();
-        return false;
-    }
-    return true;
+        if (result == ForwardResult::Sent) {
+            return StartupResult::Forwarded;
+        }
+        if (result != ForwardResult::NoListener) {
+            return StartupResult::Failed;
+        }
+        if (elected) {
+            if (!m_server.listen(name)) {
+                if (m_server.serverError() != QAbstractSocket::AddressInUseError
+                    || !QLocalServer::removeServer(name) || !m_server.listen(name)) {
+                    m_errorString = m_server.errorString();
+                    return StartupResult::Failed;
+                }
+            }
+            m_lock = std::move(lock);
+            m_errorString.clear();
+            return StartupResult::Listening;
+        }
+        // The winner may be between acquiring its lock and listen(). Retry
+        // both operations so an owner that dies here doesn't strand us either.
+        QThread::msleep(qMin<qint64>(10, deadline.remainingTime()));
+    } while (!deadline.hasExpired());
+    return StartupResult::Failed;
 }
 
 QString ApplicationCommandServer::errorString() const
 {
-    return m_errorString.isEmpty() ? m_server.errorString() : m_errorString;
-}
-
-bool ApplicationCommandServer::hasLiveInstance(const QString& name)
-{
-    QLocalSocket probe;
-    probe.connectToServer(name, QIODevice::WriteOnly);
-    if (!probe.waitForConnected(200)) {
-        return false;
-    }
-    probe.disconnectFromServer();
-    return true;
-}
-
-QString ApplicationCommandServer::serverName()
-{
-#ifdef Q_OS_UNIX
-    const QString runtimeDirectory = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    if (!runtimeDirectory.isEmpty()) {
-        return QDir(runtimeDirectory).filePath(kServerBaseName);
-    }
-#endif
-    return QString::fromLatin1(kServerBaseName);
+    return m_errorString;
 }
 
 void ApplicationCommandServer::acceptConnections()

@@ -5,6 +5,9 @@
 #include <QLocalServer>
 #include <QObject>
 
+#include <memory>
+
+class QLockFile;
 class QLocalSocket;
 
 class ApplicationCommandServer : public QObject
@@ -15,32 +18,26 @@ public:
     explicit ApplicationCommandServer(QObject* parent = nullptr);
     ~ApplicationCommandServer() override;
 
-    // Forwards `command` to an already running instance. Returns false when
-    // nobody accepted it (no live instance, pipe/socket refused the write, or
-    // the write did not complete in time); `error` receives a human-readable
-    // reason that is meant to end up in the log, since the failure path is
-    // otherwise silent.
-    static bool sendCommandToRunningInstance(const QString& command, int timeoutMs = 500,
-                                             QString* error = nullptr);
+    enum class StartupResult { Listening, Forwarded, Failed };
 
-    bool start();
+    // Elect the primary or deliver command to it. baseName identifies an
+    // independent instance group; both its lock and listener are per user.
+    StartupResult startOrForward(const QString& command,
+                                 const QString& baseName = QStringLiteral("transai-command"));
     QString errorString() const;
 
 signals:
     void commandReceived(QString command);
 
 private:
-    static QString serverName();
-    // True when something is already listening on `name` (used to refuse to
-    // steal a live instance's socket, and to detect stale leftovers).
-    static bool hasLiveInstance(const QString& name);
     void acceptConnections();
     void readFromClient(QLocalSocket* socket);
     void finishClient(QLocalSocket* socket);
 
+    // Declared first so the listener closes before the election lock releases.
+    std::unique_ptr<QLockFile> m_lock;
     QLocalServer m_server;
     QHash<QLocalSocket*, QByteArray> m_buffers;
-    // Set when start() fails for a reason QLocalServer does not report itself.
     QString m_errorString;
 };
 
