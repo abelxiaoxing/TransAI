@@ -41,7 +41,9 @@ ImagePayloadResult ImagePayloadBuilder::buildDataUrl(const QImage& image, int ma
         QImage flattened(prepared.size(), QImage::Format_RGB32);
         flattened.fill(Qt::white);
         QPainter painter(&flattened);
-        painter.drawImage(0, 0, prepared);
+        // A high-DPI screen grab has more pixels than its logical size.
+        // Paint all pixels onto the DPR-1 JPEG canvas, not a scaled corner.
+        painter.drawImage(flattened.rect(), prepared);
         painter.end();
         prepared = flattened;
     }

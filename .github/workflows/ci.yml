@@ -4,8 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-  # Manual only: the Windows packaging scripts are not part of the normal build
-  # path, so nothing exercised their fail-fast OCR check until now.
+  # Run just the packaging fault-injection cases on manual dispatch.
   workflow_dispatch:
 
 jobs:
@@ -158,8 +157,6 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build-asan --output-on-failure
 
-  # Cross-platform coverage: build + unit tests only (no GUI smoke on
-  # headless runners). Both jobs are blocking gates, like linux.
   windows:
     if: github.event_name != 'workflow_dispatch'
     runs-on: windows-latest
@@ -220,11 +217,26 @@ jobs:
         run: |
           cmake -B build -G "MinGW Makefiles" -D CMAKE_BUILD_TYPE=Release `
             -D CMAKE_C_COMPILER_LAUNCHER=ccache -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build -j4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ccache --show-stats --verbose | Select-Object -First 20
 
       - name: Unit tests
-        run: ctest --test-dir build --output-on-failure
+        shell: pwsh
+        run: |
+          $models = Join-Path $env:RUNNER_TEMP "OCR 模型 $([guid]::NewGuid())"
+          Copy-Item -LiteralPath res/ocr/models -Destination $models -Recurse
+          try {
+            $env:TRANSAI_OCR_MODEL_DIR = $models
+            $PSNativeCommandUseErrorActionPreference = $false  # propagate ctest's code below
+            ctest --test-dir build -R '^tst_rapidocr$' --no-tests=error --output-on-failure
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item Env:TRANSAI_OCR_MODEL_DIR
+            Remove-Item -LiteralPath $models -Recurse -Force
+          }
+          ctest --test-dir build -E '^tst_rapidocr$' --no-tests=error --output-on-failure
 
       # QtTest output does not reach ctest's pipes on the Windows MinGW build
       # (empty "<end of output>" even for passing tests), so a failure there
@@ -253,6 +265,12 @@ jobs:
             Where-Object { $_.ProviderName -match 'Application Error|Windows Error Reporting|Application Hang' } |
             Select-Object -First 6 TimeCreated, ProviderName, Message | Format-List
 
+      - name: Package and smoke-test the extracted MinGW build
+        shell: pwsh
+        run: |
+          ./scripts/windows-mingw-publish.ps1 -archiveName TransAI-ci-win64 -targetName TransAI -Qt6_DIR $env:QT_ROOT_DIR
+          ./scripts/verify-windows-archive.ps1 -Archive TransAI-ci-win64.zip -SmokeTest
+
   macos:
     if: github.event_name != 'workflow_dispatch'
     runs-on: macos-latest
@@ -272,17 +290,7 @@ jobs:
           cmake --build build -j$(sysctl -n hw.ncpu)
           ctest --test-dir build --output-on-failure
 
-  # Manual only (workflow_dispatch). Exercises the OCR guard in the Windows
-  # packaging scripts, which the normal jobs never touch: a run without the
-  # model files must stop instead of producing an archive whose OCR mode can
-  # never work.
-  #
-  # No Qt or compiler is involved on purpose — `build\*` and the three MinGW
-  # runtime DLLs are stubs and windeployqt is a no-op shim, so the job tests the
-  # guard and the script plumbing, not Qt's deployment. Both .ps1 files are
-  # parser-checked; windows-publish.ps1 (MSVC) cannot run here (it needs the VS
-  # redist/WinSDK environment), but it shares scripts/ocr-models.ps1 with the
-  # MinGW script, which is covered end to end.
+  # Isolated packaging fault injection without another compiler build.
   packaging-dryrun:
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
@@ -299,15 +307,36 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          Set-Content build\TransAI.exe 'stub'
+          Set-Content build\TransAI.exe 'stub imports libgomp-1.dll'
           $qt = Join-Path $env:RUNNER_TEMP 'qtstub'
           New-Item -ItemType Directory -Force (Join-Path $qt 'bin') | Out-Null
-          foreach ($dll in @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
+          foreach ($dll in 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll', 'libgomp-1.dll', 'g++.exe') {
             Set-Content (Join-Path $qt "bin\$dll") 'stub'
           }
-          $shim = Join-Path $env:RUNNER_TEMP 'shim'
-          New-Item -ItemType Directory -Force $shim | Out-Null
-          Set-Content (Join-Path $shim 'windeployqt.cmd') '@exit /b 0'
+          $shim = Join-Path $qt 'bin'
+          # The shim copies just enough layout to reach later payload checks.
+          $fixture = Join-Path $env:RUNNER_TEMP 'deployment'
+          New-Item -ItemType Directory "$fixture/plugins/platforms" -Force | Out-Null
+          Set-Content "$fixture/plugins/platforms/qwindows.dll" stub
+          foreach ($plugin in 'imageformats/qjpeg.dll', 'tls/qschannelbackend.dll') {
+            $path = Join-Path "$fixture/plugins" $plugin
+            New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+            Set-Content $path stub
+          }
+          foreach ($module in 'QtQml', 'QtQuick', 'QtQuick/Window', 'QtQuick/Layouts', 'QtQuick/Controls', 'Qt/labs/platform') {
+            New-Item -ItemType Directory "$fixture/qml/$module" -Force | Out-Null
+            Set-Content "$fixture/qml/$module/qmldir" stub
+          }
+          Set-Content "$fixture/qml/QtQuick/Controls/qtquickcontrols2plugin.dll" stub
+          foreach ($lib in 'Core', 'Gui', 'Network', 'Qml', 'Quick', 'QuickControls2') { Set-Content "$fixture/Qt6$lib.dll" stub }
+          Set-Content (Join-Path $shim 'windeployqt.cmd') @'
+          @echo off
+          if defined DEPLOY_FAILURE exit /b 37
+          :next
+          if not "%~2"=="" (shift & goto next)
+          xcopy /e /i /q /y "%RUNNER_TEMP%\deployment" "%~dp1."
+          exit /b %errorlevel%
+          '@
           $shim | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           "QTSTUB=$qt" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -323,9 +352,12 @@ jobs:
       - name: Package with models (must succeed and ship the models)
         shell: pwsh
         run: |
-          ./scripts/windows-mingw-publish.ps1 -archiveName pkg-ok -targetName TransAI -Qt6_DIR $env:QTSTUB
+          Set-Content res/ocr/models/stray.bin 'not a model'
+          ./scripts/windows-mingw-publish.ps1 -archiveName pkg-ok -targetName TransAI -Qt6_DIR ''
+          ./scripts/verify-windows-archive.ps1 -Archive pkg-ok.zip
           if (-not (Test-Path pkg-ok.zip)) { throw 'pkg-ok.zip was not produced' }
           Expand-Archive pkg-ok.zip -DestinationPath expanded-ok -Force
+          if (@(Get-ChildItem expanded-ok/pkg-ok/ocr/models -Force).Count -ne 5) { throw 'Unexpected model payload' }
           foreach ($rel in @('pkg-ok\TransAI.exe', 'pkg-ok\ocr\models\ch_PP-OCRv3_det_infer.bin',
                              'pkg-ok\ocr\models\ch_PP-OCRv3_rec_infer.bin', 'pkg-ok\ocr\models\ppocr_keys_v1.txt',
                              'pkg-ok\licenses\QHotkey-BSD-3-Clause.txt', 'pkg-ok\licenses\ncnn-BSD-3-Clause.txt',
@@ -336,35 +368,47 @@ jobs:
             if (Test-Path (Join-Path expanded-ok $junk)) { throw "$junk leaked into the archive" }
           }
 
-      - name: Package without models (must abort)
+      - name: Refuse failed deployment, corrupt or missing models, and missing licenses
         shell: pwsh
         run: |
-          Move-Item res\ocr\models res\ocr\models.bak
-          try {
-            $failed = $false
-            try {
-              ./scripts/windows-mingw-publish.ps1 -archiveName pkg-broken -targetName TransAI -Qt6_DIR $env:QTSTUB
-            } catch {
-              $failed = $true
-              Write-Host "refused as expected: $($_.Exception.Message)"
-              if ($_.Exception.Message -notmatch 'is incomplete') { throw 'unexpected error text' }
+          function Assert-Rejected($name, $reason, $kit = '') {
+            $kitArgs = if ($kit) { @('-Qt6_DIR', $kit) } else { @() }
+            $output = pwsh -NoProfile -File scripts/windows-mingw-publish.ps1 -archiveName $name -targetName TransAI.exe @kitArgs 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $output -notmatch $reason -or (Test-Path "$name.zip")) {
+              throw "Unexpected packaging result for ${name}: $output"
             }
-            if (-not $failed) { throw 'packaging succeeded without the OCR models' }
-            if (Test-Path pkg-broken.zip) { throw 'an archive was produced despite the missing models' }
-          } finally {
-            Move-Item res\ocr\models.bak res\ocr\models
           }
-          # Same guard for the license texts: an empty text must also abort.
-          Move-Item LICENSES\ncnn-BSD-3-Clause.txt LICENSES\ncnn-BSD-3-Clause.txt.bak
-          try {
-            $failed = $false
-            try {
-              ./scripts/windows-mingw-publish.ps1 -archiveName pkg-nolicense -targetName TransAI -Qt6_DIR $env:QTSTUB
-            } catch {
-              $failed = $true
-              Write-Host "refused as expected: $($_.Exception.Message)"
+          Remove-Item Env:QT_ROOT_DIR -ErrorAction SilentlyContinue
+          # Simulate a compressor that has already created an output before
+          # failing. The prior good zip is the only zip that may survive.
+          & {
+            function Compress-Archive($LiteralPath, $DestinationPath) {
+              Set-Content -LiteralPath $DestinationPath -Value 'partial archive'
+              throw 'simulated compression failure'
             }
-            if (-not $failed) { throw 'packaging succeeded without the license texts' }
-          } finally {
-            Move-Item LICENSES\ncnn-BSD-3-Clause.txt.bak LICENSES\ncnn-BSD-3-Clause.txt
+            $refused = $false
+            try { ./scripts/windows-mingw-publish.ps1 -archiveName pkg-partial -targetName TransAI -Qt6_DIR '' }
+            catch { if ($_.Exception.Message -ne 'simulated compression failure') { throw }; $refused = $true }
+            if (-not $refused -or (Test-Path pkg-partial) -or (Get-ChildItem -Filter *.zip | Where-Object Name -ne 'pkg-ok.zip')) {
+              throw 'Compression failure left a partial package'
+            }
           }
+          Assert-Rejected pkg-wrongkit 'windeployqt.exe' $env:QTSTUB
+          Remove-Item "$env:QTSTUB/bin/libgomp-1.dll"
+          Assert-Rejected pkg-noruntime 'libgomp-1.dll'
+          Set-Content "$env:QTSTUB/bin/libgomp-1.dll" stub
+          $env:DEPLOY_FAILURE = '1'
+          Assert-Rejected pkg-deploy 'windeployqt failed \(exit 37\)'
+          Remove-Item Env:DEPLOY_FAILURE
+          Rename-Item LICENSES/ncnn-BSD-3-Clause.txt license-backup
+          Assert-Rejected pkg-nolicense 'missing license texts'
+          Rename-Item LICENSES/license-backup ncnn-BSD-3-Clause.txt
+          Remove-Item "$env:RUNNER_TEMP/deployment/plugins/platforms/qwindows.dll"
+          Assert-Rejected pkg-noplugin 'qwindows.dll'
+          Set-Content "$env:RUNNER_TEMP/deployment/plugins/platforms/qwindows.dll" stub
+          $model = 'res/ocr/models/ch_PP-OCRv3_rec_infer.param'
+          Set-Content $model 'invalid weights'
+          Assert-Rejected pkg-corrupt 'Invalid OCR model checksum'
+          Remove-Item $model
+          Assert-Rejected pkg-missing 'ch_PP-OCRv3_rec_infer.param'
+          exit 0  # the child processes above must exit nonzero

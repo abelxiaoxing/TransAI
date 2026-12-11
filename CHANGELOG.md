@@ -14,6 +14,8 @@ phase 6 in `docs/`); what users get:
   Automation or macOS Accessibility. It never copies over the regular clipboard
   or sends unrelated clipboard updates. Controls without a selection report an
   error; macOS may require Accessibility permission.
+  Repeated hotkeys keep only the latest request; an unresponsive native control
+  reports a timeout rather than delivering a stale selection later.
 - **Global hotkeys** for selection and screenshot translation (X11/Windows/
   macOS). A chord can only own one action: a duplicate binding is refused with
   an explanation instead of silently firing both. On Wayland the manager is
@@ -60,6 +62,13 @@ phase 6 in `docs/`); what users get:
   live button mask, Wayland uses a passive evdev observer where permissions
   allow, otherwise Esc/✕ always works).
 - Pin/unpin (always-on-top), window size persistence, English/简体中文 UI.
+- Moving or reopening the window on a secondary display keeps it on that monitor,
+  including monitors to the left of the primary one. Opening the tray context
+  menu no longer raises the translation window over the selection.
+
+### Windows
+- Bundled OCR loads from installation paths containing characters outside the
+  Windows system code page. High-DPI screenshots retain their full image area.
 
 ### Packaging
 - Windows archives and Linux installs ship the OCR models plus the third-party

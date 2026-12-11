@@ -48,10 +48,30 @@
 | 平台 | 划词翻译 | 截图翻译 | 备注 |
 |:---|:---:|:---:|:---|
 | 🐧 Linux | ✅ | ✅ | X11 / Wayland |
-| 🪟 Windows | ✅ | ✅ | — |
+| Windows x64 | UI Automation | 框选 + 视觉模型或内置 OCR | 密码框不取词；应用不提供文本选区时可改用截图 |
 | 🍎 macOS | ✅ | ✅ | OCR 使用系统 Vision 框架 |
 
 ## 🚀 快速开始
+
+### Windows x64
+
+[Release 工作流](.github/workflows/release.yml) 的 `windows-zip` 产物包含 `TransAI-<tag>-win64.zip`。**完整解压**后运行 `TransAI.exe`；不要单独复制 exe。包内自带 Qt、运行库和 OCR 模型，无需安装开发环境。首次使用时先配置翻译后端，再到「设置 → 全局快捷键」绑定划词和截图两个不同的组合键。划词时让原应用保持焦点，不需要按 `Ctrl+C`。
+
+从源码构建时，使用 Qt 6.9.x Desktop MinGW 64-bit 和匹配的 MinGW 工具链。先在 Git Bash 中运行 `./scripts/fetch_ocr_models.sh`（将 CMake、7-Zip 加入 PATH）。再从仓库根目录打开 PowerShell，按本机 Qt 安装位置调整以下路径：
+
+```powershell
+$env:QT_ROOT_DIR = 'C:\Qt\6.9.2\mingw_64'
+$env:PATH = "$env:QT_ROOT_DIR\bin;C:\Qt\Tools\mingw1310_64\bin;$env:PATH"
+cmake -S . -B build -G 'MinGW Makefiles' "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+.\build\TransAI.exe
+```
+
+需要分发时，运行 `./scripts/windows-mingw-publish.ps1 -archiveName TransAI-win64 -targetName TransAI` 生成 ZIP。已安装 MSVC 的开发者应使用与编译器匹配的 Qt MSVC 套件，不要混用 MinGW 的库。
+
+运行 `./scripts/verify-windows-archive.ps1 -Archive TransAI-win64.zip` 可以解压并检查文件和模型校验和，不会启动程序。在一次性的 Windows 测试账户中加 `-SmokeTest`，还会实际启动解压后的应用并检查单实例转发。
+
+### Linux
 
 ```bash
 # 1) 拉取内置 OCR 模型（约 13 MB，校验和已固定）

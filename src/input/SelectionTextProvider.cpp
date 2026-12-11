@@ -6,7 +6,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#ifdef TRANSAI_HAS_NATIVE_SELECTION
 #include "input/FocusedSelection.h"
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -26,12 +26,27 @@ QString waylandFailureReason(const QString& detail)
 SelectionTextProvider::SelectionTextProvider(QObject* parent)
     : QObject(parent)
 {
+#ifdef TRANSAI_HAS_NATIVE_SELECTION
+    m_nativeDeadline.setSingleShot(true);
+    m_nativeDeadline.setInterval(3000);
+    connect(&m_nativeDeadline, &QTimer::timeout, this, [this] {
+        // The native call may still be blocked. Invalidate it and drop the
+        // queued read without releasing its worker slot or translating later.
+        cancelRequest();
+        emit selectedTextFailed(QStringLiteral("The focused application did not respond. Try screenshot translation instead."));
+    });
+#endif
 }
 
 void SelectionTextProvider::requestSelectedText()
 {
     cancelRequest();
+#ifdef TRANSAI_TEST_NATIVE_SELECTION
+    // The guiless test links its own readFocusedSelection(), not a native backend.
+    const QString platform = QStringLiteral("windows");
+#else
     const QString platform = QGuiApplication::platformName();
+#endif
     if (platform.contains("wayland", Qt::CaseInsensitive)) {
         requestWaylandSelectedText();
         return;
@@ -40,30 +55,52 @@ void SelectionTextProvider::requestSelectedText()
         readPrimarySelection({}, false);
         return;
     }
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#ifdef TRANSAI_HAS_NATIVE_SELECTION
     if (platform == "windows" || platform == "cocoa") {
-        // UI Automation requires a non-UI thread. AX may also wait on a busy
-        // external application; neither call should stall the event loop.
-        auto* watcher = new QFutureWatcher<FocusedSelection>(this);
-        connect(watcher, &QFutureWatcher<FocusedSelection>::finished, this,
-                [this, watcher, request = m_request] {
-            watcher->deleteLater();
-            if (request != m_request) {
-                return;
-            }
-            const auto selection = watcher->result();
-            finishRequest(request, selection.text, selection.error);
-        });
-        watcher->setFuture(QtConcurrent::run(readFocusedSelection));
+        m_nativeDeadline.start(); // includes time spent waiting behind an earlier lookup
+        requestNativeSelectedText();
         return;
     }
 #endif
     emit selectedTextFailed(QStringLiteral("This platform does not expose selected text"));
 }
 
+#ifdef TRANSAI_HAS_NATIVE_SELECTION
+void SelectionTextProvider::requestNativeSelectedText()
+{
+    if (m_nativeLookupInFlight) {
+        m_nativeLookupPending = true;
+        return;
+    }
+
+    // UIA and AX can block on the focused app. Keep the slot occupied until
+    // completion, even if cancelRequest() invalidates its result meanwhile.
+    m_nativeLookupInFlight = true;
+    auto* watcher = new QFutureWatcher<FocusedSelection>(this);
+    connect(watcher, &QFutureWatcher<FocusedSelection>::finished, this,
+            [this, watcher, request = m_request] {
+        watcher->deleteLater();
+        m_nativeLookupInFlight = false;
+        if (m_nativeLookupPending) {
+            m_nativeLookupPending = false;
+            requestNativeSelectedText(); // fresh read for the latest request
+        } else if (request == m_request) {
+            m_nativeDeadline.stop();
+            const auto selection = watcher->result();
+            finishRequest(request, selection.text, selection.error);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(readFocusedSelection));
+}
+#endif
+
 void SelectionTextProvider::cancelRequest()
 {
     ++m_request;
+#ifdef TRANSAI_HAS_NATIVE_SELECTION
+    m_nativeDeadline.stop();
+    m_nativeLookupPending = false;
+#endif
     if (m_waylandSelectionProcess) {
         disconnect(m_waylandSelectionProcess, nullptr, this, nullptr);
         m_waylandSelectionProcess->kill();

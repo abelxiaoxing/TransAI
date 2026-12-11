@@ -127,12 +127,12 @@ scripts/                            # Windows build/publish scripts
 
 ### Settings Storage
 - Release packaging requires the bundled OCR models: `scripts/windows-*-publish.ps1`
-  throw and `build_install.sh` exits when `res/ocr/models` is incomplete (run
+  throw and `build_install.sh` exits when `res/ocr/models` is incomplete. Run
   `scripts/fetch_ocr_models.sh` first; `TRANSAI_SKIP_OCR_MODELS=1` opts out on
-  purpose). The fetch script and CMake installer use `scripts/verify-ocr-models.cmake` to verify all five digests. Windows uses `scripts/ocr-models.ps1` (`Assert-OcrModelsPresent` / `Copy-OcrModelsTo`), covered by the `packaging-dryrun` CI job
-  (`workflow_dispatch` only: stubbed build output, Qt runtime and windeployqt,
-  so it tests the guard rather than Qt deployment). A dispatch runs that job
-  alone — the four build jobs are gated to push/PR
+  Linux. Downloads, installs and Windows archives verify the five SHA256 digests
+  from `scripts/verify-ocr-models.cmake`. On push/PR Windows CI packages the real
+  MinGW binary and launches it from the extracted zip without the SDK on PATH.
+  The manual `packaging-dryrun` workflow exercises rejection of invalid inputs.
 - Shell-script syntax (`build_install.sh`, `scripts/fetch_ocr_models.sh`) is
   parsed by the linux CI job (`bash -n`), because a typo there only bites the
   person running an install by hand

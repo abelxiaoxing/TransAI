@@ -27,6 +27,14 @@ class TestRapidOcr : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        // An explicit override is a requested model set, not a bare checkout.
+        // Do not silently skip recognition if the Windows Unicode path is lost.
+        if (!qEnvironmentVariableIsEmpty("TRANSAI_OCR_MODEL_DIR")) {
+            const auto engine = createRapidOcrEngine();
+            QVERIFY2(engine->isAvailable(), qPrintable(engine->unavailableReason()));
+        }
+    }
     void recognizesFromImage();
     void recognizeIsCallableFromQml();
     void reportsMissingModelsAsUnavailable();

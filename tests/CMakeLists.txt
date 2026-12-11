@@ -194,6 +194,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME tst_selectiontextprovider COMMAND tst_selectiontextprovider)
 endif()
 
+# Force only the desktop lookup route; the test supplies the blocking lookup
+# instead of linking UI Automation or AX, and never opens a display.
+find_package(Qt6 QUIET COMPONENTS Concurrent)
+if(TARGET Qt6::Concurrent)
+    add_executable(tst_nativeselectionqueue tst_nativeselectionqueue.cpp
+        ${CMAKE_SOURCE_DIR}/src/input/SelectionTextProvider.cpp)
+    target_include_directories(tst_nativeselectionqueue PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_compile_definitions(tst_nativeselectionqueue PRIVATE TRANSAI_TEST_NATIVE_SELECTION)
+    target_link_libraries(tst_nativeselectionqueue PRIVATE Qt6::Concurrent Qt6::Gui Qt6::Test)
+    add_test(NAME tst_nativeselectionqueue COMMAND tst_nativeselectionqueue)
+endif()
+
 # Window-dismiss policy needs a QGuiApplication (offscreen) for QWindow.
 add_executable(tst_windowdismiss
     tst_windowdismiss.cpp

@@ -20,8 +20,20 @@ on:
 permissions:
   contents: read
 
+env:
+  TAG: ${{ inputs.tag }}
+
 jobs:
+  validate-tag:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check tag is usable in Git and portable filenames
+        run: |
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] && git check-ref-format "refs/tags/$TAG" || {
+            echo 'Expected a filename-safe Git tag such as v1.0.0-rc1' >&2; exit 1; }
+
   linux:
+    needs: validate-tag
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -50,7 +62,7 @@ jobs:
 
       - name: Configure & build
         run: |
-          cmake -B build -D CMAKE_BUILD_TYPE=Release -D APP_VERSION=${{ inputs.tag }} \
+          cmake -B build -D CMAKE_BUILD_TYPE=Release "-DAPP_VERSION=$TAG" \
             -D CMAKE_C_COMPILER_LAUNCHER=ccache -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build -j$(nproc)
 
@@ -58,7 +70,7 @@ jobs:
       # models and the license texts exactly as `cmake --install` lays them out.
       - name: Stage the install tree
         run: |
-          name="TransAI-${{ inputs.tag }}-linux-x86_64"
+          name="TransAI-$TAG-linux-x86_64"
           cmake --install build --prefix "$PWD/stage/$name"
           cat > "stage/$name/README.txt" <<'EOF'
           TransAI - AI translation utility
@@ -84,6 +96,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    needs: validate-tag
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -126,34 +139,22 @@ jobs:
 
       - name: Configure & build
         run: |
-          cmake -B build -G "MinGW Makefiles" -D CMAKE_BUILD_TYPE=Release -D APP_VERSION=${{ inputs.tag }} `
+          cmake -B build -G "MinGW Makefiles" -D CMAKE_BUILD_TYPE=Release "-DAPP_VERSION=$env:TAG" `
             -D CMAKE_C_COMPILER_LAUNCHER=ccache -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build -j4
 
       - name: Package
         shell: pwsh
         run: |
           ./scripts/windows-mingw-publish.ps1 `
-            -archiveName "TransAI-${{ inputs.tag }}-win64" `
+            -archiveName "TransAI-${env:TAG}-win64" `
             -targetName TransAI.exe `
             -Qt6_DIR $env:QT_ROOT_DIR
 
-      # The scripts refuse to package without models/license texts, but check the
-      # archive itself: this is what users download.
-      - name: Verify the archive contents
+      - name: Verify and smoke-test the extracted Windows archive
         shell: pwsh
-        run: |
-          $zip = "TransAI-${{ inputs.tag }}-win64.zip"
-          if (-not (Test-Path $zip)) { throw "$zip was not produced" }
-          Expand-Archive $zip -DestinationPath verify -Force
-          $root = "verify/TransAI-${{ inputs.tag }}-win64"
-          foreach ($rel in @('TransAI.exe', 'ocr/models/ch_PP-OCRv3_det_infer.bin',
-                             'ocr/models/ch_PP-OCRv3_rec_infer.bin', 'ocr/models/ppocr_keys_v1.txt',
-                             'licenses/QHotkey-BSD-3-Clause.txt', 'licenses/ncnn-BSD-3-Clause.txt',
-                             'licenses/PP-OCR-Apache-2.0.txt')) {
-            if (-not (Test-Path (Join-Path $root $rel))) { throw "$rel missing from $zip" }
-          }
-          (Get-Item "$root/TransAI.exe").VersionInfo | Format-List FileVersion, ProductVersion
+        run: ./scripts/verify-windows-archive.ps1 -Archive "TransAI-${env:TAG}-win64.zip" -SmokeTest
 
       - name: Upload zip
         uses: actions/upload-artifact@v4
@@ -182,7 +183,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
-          gh release create "${{ inputs.tag }}" --draft \
-            --title "TransAI ${{ inputs.tag }}" \
+          gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "TransAI $TAG" \
             --generate-notes \
             dist/*
