@@ -43,7 +43,7 @@ try {
         if ($first.WaitForExit(200)) {
             # STATUS_DLL_NOT_FOUND occurs before Qt or main() can log. Show
             # unresolved imports from the extracted payload, not the build tree.
-            $objdump = Get-Command objdump.exe -CommandType Application -ErrorAction SilentlyContinue
+            $objdump = Get-Command objdump.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
             if ($first.ExitCode -eq -1073741515 -and $objdump) {
                 foreach ($file in Get-ChildItem -LiteralPath $root -File | Where-Object Extension -in '.exe', '.dll') {
                     foreach ($line in (& $objdump.Source -p $file.FullName | Select-String '^\s*DLL Name:\s*(.+)$')) {

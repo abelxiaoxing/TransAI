@@ -85,7 +85,7 @@ function Publish-WindowsArchive($ArchiveName, $TargetName, [string[]] $BuildDirs
         # An explicit Qt kit must supply its own tools (and DLL ABI). Only
         # use PATH when the caller did not select a kit.
         $deploy = if ($QtRoot) { Join-Path $QtRoot 'bin/windeployqt.exe' }
-                  else { (Get-Command windeployqt -CommandType Application).Source }
+                  else { (Get-Command windeployqt -CommandType Application -TotalCount 1).Source }
         & $deploy --release --qmldir "$PSScriptRoot/../qml" --plugindir "$stage/plugins" --qml-deploy-dir "$stage/qml" --include-plugins 'qjpeg,qschannelbackend' --no-translations --compiler-runtime $stagedExe
         if ($LASTEXITCODE -ne 0) { throw "windeployqt failed (exit $LASTEXITCODE)" }
         Set-Content -LiteralPath "$stage/qt.conf" -Encoding ascii -Value '[Paths]', 'Prefix=.', 'Plugins=plugins', 'QmlImports=qml'

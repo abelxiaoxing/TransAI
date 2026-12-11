@@ -18,7 +18,7 @@ Publish-WindowsArchive $archiveName $targetName -BuildDirs 'build' -QtRoot $Qt6_
         if (-not (Test-Path -LiteralPath $dest)) {
             $source = if ($Qt6_DIR) { Join-Path $Qt6_DIR "bin/$dll" }
             if (-not $source -or -not (Test-Path -LiteralPath $source)) {
-                $bin = Split-Path (Get-Command g++.exe -CommandType Application).Source
+                $bin = Split-Path (Get-Command g++.exe -CommandType Application -TotalCount 1).Source
                 $source = Join-Path $bin $dll
             }
             Copy-Item -LiteralPath $source -Destination $dest
