@@ -1,5 +1,8 @@
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QMouseEvent>
+#include <QScreen>
+#include <QTemporaryFile>
 #include <QWindow>
 #include <QtTest>
 
@@ -19,6 +22,7 @@ private slots:
     void nonPressEventsAreIgnored();
     void offscreenPlatformNeverAutoHides();
     void untrackedNullWindowIsIgnored();
+    void staysOnSecondaryScreen();
 };
 
 void TestWindowDismiss::initTestCase() {
@@ -73,8 +77,43 @@ void TestWindowDismiss::untrackedNullWindowIsIgnored() {
     QCOMPARE(helper.msecsSinceLastWindowPress(), qint64(-1));
 }
 
+void TestWindowDismiss::staysOnSecondaryScreen() {
+    const WindowDismissHelper helper;
+    int tested = 0;
+    for (QScreen *screen : QGuiApplication::screens()) {
+        const QRect area = screen->availableGeometry();
+        if (area.topLeft().isNull()) {
+            continue;
+        }
+        QWindow window(screen);
+        window.setFlags(Qt::FramelessWindowHint);
+        window.resize(240, 160);
+        const QPoint inside = area.topLeft() + QPoint(20, 20);
+        window.setFramePosition(inside);
+        helper.ensureWindowVisible(&window);
+        QCOMPARE(window.framePosition(), inside);
+
+        window.setFramePosition(area.bottomRight() - QPoint(120, 80));
+        helper.ensureWindowVisible(&window);
+        QCOMPARE(window.frameGeometry().bottomRight(), area.bottomRight());
+        ++tested;
+    }
+    QCOMPARE(tested, 2);
+}
+
 int main(int argc, char* argv[]) {
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    // A relative path also works on Windows: ':' in a drive prefix is a
+    // separator in Qt's platform argument list.
+    QTemporaryFile layout(QStringLiteral("offscreen-layout-XXXXXX.json"));
+    if (!layout.open()) {
+        return 1;
+    }
+    layout.write(R"({"windowFrameMargins":false,"screens":[
+        {"name":"A","x":0,"y":0,"width":1920,"height":1080},
+        {"name":"B","x":-1280,"y":-160,"width":1280,"height":800},
+        {"name":"C","x":1920,"y":80,"width":1280,"height":800}]})");
+    layout.close();
+    qputenv("QT_QPA_PLATFORM", "offscreen:configfile=" + QFileInfo(layout).fileName().toUtf8());
     QGuiApplication app(argc, argv);
 
     TestWindowDismiss test;

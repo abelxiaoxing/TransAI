@@ -159,8 +159,14 @@ private:
         m_nets->rec.opt.num_threads = m_numThreads;
 
         auto load = [](ncnn::Net& net, const QString& param, const QString& bin) {
+#ifdef Q_OS_WIN
+            // Narrow fopen cannot represent every Windows installation path.
+            int status = net.load_param(qUtf16Printable(param));
+            status |= net.load_model(qUtf16Printable(bin));
+#else
             int status = net.load_param(QFile::encodeName(param).constData());
             status |= net.load_model(QFile::encodeName(bin).constData());
+#endif
             return status;
         };
 

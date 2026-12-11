@@ -3,6 +3,11 @@
 
 #include <QObject>
 
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || defined(TRANSAI_TEST_NATIVE_SELECTION)
+#define TRANSAI_HAS_NATIVE_SELECTION
+#include <QTimer>
+#endif
+
 class QProcess;
 
 class SelectionTextProvider : public QObject
@@ -26,6 +31,12 @@ private:
 
     QProcess* m_waylandSelectionProcess = nullptr;
 
+#ifdef TRANSAI_HAS_NATIVE_SELECTION
+    void requestNativeSelectedText();
+    QTimer m_nativeDeadline{this};
+    bool m_nativeLookupInFlight = false;
+    bool m_nativeLookupPending = false;
+#endif
     quint64 m_request = 0;
 };
 

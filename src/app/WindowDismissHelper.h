@@ -2,8 +2,7 @@
 #define WINDOWDISMISSHELPER_H
 
 #include <QObject>
-
-class QWindow;
+#include <QWindow>
 
 // Decides whether a window deactivation should auto-hide the main window.
 //
@@ -26,6 +25,7 @@ public:
     // msecsSincePointerLeave: milliseconds since the pointer last left the
     // window surface, or -1 when it has not left since the window was shown.
     Q_INVOKABLE bool shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const;
+    Q_INVOKABLE void ensureWindowVisible(QWindow *window) const;
 
     // --- Click-outside correlation for the evdev GlobalClickMonitor path ---
     // The evdev press only tells us a physical click happened; whether it

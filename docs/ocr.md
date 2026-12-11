@@ -4,7 +4,7 @@ Linux 和 Windows 默认使用内置 RapidOCR 后端：PP-OCRv3 mobile 检测与
 
 ## 模型
 
-模型不提交到 Git，默认放在 `res/ocr/models/`，约 13 MB。首次构建前执行：
+Windows 发布包已包含模型，不需要另行下载。**从源码构建**时，模型默认放在 `res/ocr/models/`，约 13 MB，不提交到 Git。在 Bash（Windows 用 Git Bash，需能找到 CMake 和 7-Zip）中执行：
 
 ```bash
 ./scripts/fetch_ocr_models.sh

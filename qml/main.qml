@@ -49,7 +49,7 @@ Window {
         mainWindow.show()
         mainWindow.raise()
         mainWindow.requestActivate()
-        ensureWindowVisible()
+        windowDismiss.ensureWindowVisible(mainWindow)
     }
 
     // 失焦后是否自动隐藏的统一入口：置顶或拖拽中绝不隐藏，其余交给平台策略。
@@ -135,34 +135,6 @@ Window {
         regionOverlays = []
     }
 
-
-    // 确保窗口位置在屏幕可见范围内的函数
-    function ensureWindowVisible() {
-        var screenWidth = Screen.width;
-        var screenHeight = Screen.height;
-        var windowWidth = mainWindow.width;
-        var windowHeight = mainWindow.height;
-
-        // 确保窗口不会超出屏幕右边界
-        if (mainWindow.x + windowWidth > screenWidth) {
-            mainWindow.x = screenWidth - windowWidth;
-        }
-
-        // 确保窗口不会超出屏幕下边界
-        if (mainWindow.y + windowHeight > screenHeight) {
-            mainWindow.y = screenHeight - windowHeight;
-        }
-
-        // 确保窗口不会超出屏幕左边界
-        if (mainWindow.x < 0) {
-            mainWindow.x = 0;
-        }
-
-        // 确保窗口不会超出屏幕上边界
-        if (mainWindow.y < 0) {
-            mainWindow.y = 0;
-        }
-    }
 
     function beginWindowDrag() {
         closeWindowAnimation.stop()
@@ -382,7 +354,7 @@ Window {
         repeat: false
         onTriggered: {
             isDraggingWindow = false
-            ensureWindowVisible()
+            windowDismiss.ensureWindowVisible(mainWindow)
             tryAutoHide()
         }
     }
@@ -483,8 +455,12 @@ Window {
                 }
             }
 
-            onActivated:{
-                mainWindow.showMainWindow()
+            onActivated: function(reason) {
+                // A context click opens the tray menu. Raising the translator
+                // here would steal focus from the app whose text is selected.
+                if (reason !== SystemTrayIcon.Context) {
+                    mainWindow.showMainWindow()
+                }
             }
 
 

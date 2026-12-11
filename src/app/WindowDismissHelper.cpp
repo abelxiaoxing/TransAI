@@ -3,7 +3,7 @@
 #include <QDateTime>
 #include <QEvent>
 #include <QGuiApplication>
-#include <QWindow>
+#include <QScreen>
 
 #if defined(Q_OS_LINUX)
 // <QGuiApplication> already pulls in qguiapplication_platform.h, which
@@ -48,6 +48,30 @@ bool WindowDismissHelper::shouldHideOnDeactivate(qint64 msecsSincePointerLeave) 
     Q_UNUSED(msecsSincePointerLeave);
     return true;
 #endif
+}
+
+void WindowDismissHelper::ensureWindowVisible(QWindow *window) const
+{
+    if (!window || !window->screen()) {
+        return;
+    }
+    // Wayland positions top-level windows in the compositor; the client does
+    // not know its global position and must not try to clamp it.
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        return;
+    }
+    // Both rectangles are in virtual-desktop coordinates (DIPs). Preserve the
+    // monitor origin and leave the title bar reachable for oversized windows.
+    const QRect area = window->screen()->availableGeometry();
+    const QRect frame = window->frameGeometry();
+    if (area.isEmpty() || area.contains(frame)) {
+        return;
+    }
+    const QPoint pos(qBound(area.x(), frame.x(), area.x() + qMax(0, area.width() - frame.width())),
+                     qBound(area.y(), frame.y(), area.y() + qMax(0, area.height() - frame.height())));
+    if (pos != frame.topLeft()) {
+        window->setFramePosition(pos);
+    }
 }
 
 void WindowDismissHelper::trackWindow(QWindow *window)

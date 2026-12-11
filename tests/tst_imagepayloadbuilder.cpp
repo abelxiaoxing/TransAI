@@ -23,6 +23,7 @@ private slots:
     void wideImageIsScaledDown();
     void narrowImageKeepsSize();
     void alphaIsFlattened();
+    void highDpiGrabFillsJpegCanvas();
     void invalidParamsFallBackToDefaults();
 };
 
@@ -69,6 +70,18 @@ void TestImagePayloadBuilder::alphaIsFlattened()
     const ImagePayloadResult result = buildSolid(QSize(200, 200), 1600, 85, true);
     QVERIFY2(result.ok, qPrintable(result.error));
     QVERIFY(result.dataUrl.startsWith("data:image/jpeg;base64,"));
+}
+
+void TestImagePayloadBuilder::highDpiGrabFillsJpegCanvas()
+{
+    QImage grab(400, 200, QImage::Format_ARGB32);
+    grab.setDevicePixelRatio(2.0);
+    grab.fill(Qt::black);
+    const auto result = ImagePayloadBuilder::buildDataUrl(grab, 200, 90);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    const QImage jpeg = QImage::fromData(QByteArray::fromBase64(result.dataUrl.sliced(result.dataUrl.indexOf(',') + 1)));
+    QCOMPARE(jpeg.size(), QSize(200, 100));
+    QVERIFY(jpeg.pixelColor(190, 90).lightness() < 10);
 }
 
 void TestImagePayloadBuilder::invalidParamsFallBackToDefaults()

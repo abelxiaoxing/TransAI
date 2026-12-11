@@ -140,17 +140,20 @@ private slots:
         QCOMPARE(readLine(contender), "ready");
         contender.write("\n");
         contender.closeWriteChannel();
+        QVERIFY(!contender.bytesToWrite() || contender.waitForBytesWritten(3000));
         // Neither declaring itself owner nor immediately giving up is valid.
         QVERIFY(!contender.waitForReadyRead(50));
 
         QLocalServer winner;
         QVERIFY2(winner.listen(legacyName(group)), qPrintable(winner.errorString()));
         election.unlock();
-        QCOMPARE(readLine(contender), "forwarded");
+        // Pump the receiving event loop before waiting on the sending process:
+        // Windows can complete the pipe write only after the reader runs.
         QTRY_VERIFY(winner.hasPendingConnections());
         auto* connection = winner.nextPendingConnection();
         QTRY_VERIFY(connection->canReadLine());
         QCOMPARE(connection->readLine(), "show\n");
+        QCOMPARE(readLine(contender), "forwarded");
         QVERIFY(contender.state() == QProcess::NotRunning || contender.waitForFinished(3000));
     }
 

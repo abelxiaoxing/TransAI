@@ -145,6 +145,7 @@ QtObject {
         "Failed to encode the image as JPEG": "图片 JPEG 编码失败",
         "This platform does not expose selected text": "当前平台不支持读取选中文本",
         "The focused control does not expose selected text through Windows UI Automation": "当前控件不支持通过 Windows 辅助功能读取选中文本",
+        "The focused application did not respond. Try screenshot translation instead.": "当前应用未响应。请尝试截图翻译。",
         "Allow TransAI in System Settings > Privacy & Security > Accessibility to read selected text": "请在系统设置 → 隐私与安全性 → 辅助功能中允许 TransAI 读取选中文本",
         "The focused control does not expose selected text through macOS Accessibility": "当前控件未通过 macOS 辅助功能提供选中文本",
         "No selected text found": "未检测到选中文本",
