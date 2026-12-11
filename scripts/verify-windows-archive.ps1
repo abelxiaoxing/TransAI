@@ -40,7 +40,23 @@ try {
     $errors = $first.StandardError.ReadToEndAsync()
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        if ($first.WaitForExit(200)) { throw "Primary instance exited: $($first.ExitCode)" }
+        if ($first.WaitForExit(200)) {
+            # STATUS_DLL_NOT_FOUND occurs before Qt or main() can log. Show
+            # unresolved imports from the extracted payload, not the build tree.
+            $objdump = Get-Command objdump.exe -CommandType Application -ErrorAction SilentlyContinue
+            if ($first.ExitCode -eq -1073741515 -and $objdump) {
+                foreach ($file in Get-ChildItem -LiteralPath $root -File | Where-Object Extension -in '.exe', '.dll') {
+                    foreach ($line in (& $objdump.Source -p $file.FullName | Select-String '^\s*DLL Name:\s*(.+)$')) {
+                        $dll = $line.Matches[0].Groups[1].Value.Trim()
+                        if ($dll -notmatch '^(api|ext)-ms-' -and -not (Test-Path -LiteralPath "$root/$dll") -and
+                            -not (Test-Path -LiteralPath "$env:SystemRoot/System32/$dll")) {
+                            Write-Warning "$($file.Name) requires missing $dll"
+                        }
+                    }
+                }
+            }
+            throw "Primary instance exited: $($first.ExitCode)"
+        }
         $first.Refresh()
         if ($first.MainWindowTitle -eq 'TransAI') { break }
         if ($timer.Elapsed.TotalSeconds -ge 30) { throw 'QML did not show the TransAI window' }

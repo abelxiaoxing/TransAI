@@ -202,6 +202,11 @@ private slots:
         QVERIFY(QFile::rename(path, backup));
         QVERIFY(QDir().mkdir(path));
         page.click(page.text("History"));
+        // The label is visible as soon as enter starts, but the Material
+        // popup is still scaling and moving its hit targets until opened.
+        auto *popup = qmlContext(page.root())->objectForName(QStringLiteral("historyPopup"));
+        QVERIFY(popup);
+        QTRY_VERIFY(popup->property("opened").toBool());
         QTRY_VERIFY(page.text("Clear"));
         page.click(page.text("Clear"));
         QTRY_VERIFY(page.text("Could not clear history. Check disk space and file permissions."));
