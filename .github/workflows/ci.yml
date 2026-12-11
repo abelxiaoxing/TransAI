@@ -273,22 +273,9 @@ jobs:
 
   macos:
     if: github.event_name != 'workflow_dispatch'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.9.*'
-          cache: true
-          archives: qtbase qtdeclarative
-
-      - name: Configure, build & test
-        run: |
-          cmake -B build -D CMAKE_BUILD_TYPE=Release
-          cmake --build build -j$(sysctl -n hw.ncpu)
-          ctest --test-dir build --output-on-failure
+    uses: ./.github/workflows/macos-bundle.yml
+    with:
+      run_tests: true
 
   # Isolated packaging fault injection without another compiler build.
   packaging-dryrun:

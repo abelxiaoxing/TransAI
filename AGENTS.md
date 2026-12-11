@@ -236,14 +236,13 @@ scripts/                            # Windows build/publish scripts
   1.0.0); `-D APP_VERSION=<tag>` overrides it per build and feeds
   `QApplication::applicationVersion()` (`TransAI --version`) plus the Windows
   VERSIONINFO generated from `res/logo/version.rc.in`
-- `.github/workflows/release.yml` (`workflow_dispatch`, inputs `tag` and
-  `create_release`) builds the Linux tarball (via `cmake --install` staging) and
-  the Windows zip (via `scripts/windows-mingw-publish.ps1`), verifies the archive
-  contents, uploads artifacts, and only creates a **draft** GitHub release when
-  `create_release` is true
-- `LICENSES/` holds the third-party license texts that ship as `licenses/` in
-  every artifact (Qt LGPL + GPL-3.0, QHotkey/ncnn BSD-3, PP-OCR Apache-2.0,
-  GCC Runtime Library Exception for the OpenMP runtime). Adding a dependency
+- `.github/workflows/release.yml` builds the Linux tarball, Windows ZIP and
+  macOS universal ZIP. The macOS job shares `.github/workflows/macos-bundle.yml`
+  with PR CI: it packages once with `macdeployqt`, then tests the extracted app
+  on native arm64 and x86_64 runners. No Apple signing identity is required for
+  these ad-hoc builds. Only `create_release=true` creates a draft GitHub release.
+- `LICENSES/` holds the third-party texts that ship with the relevant binaries
+  (inside `TransAI.app/Contents/Resources/licenses` on macOS). Adding a dependency
   means adding its text here **and** updating `THIRD-PARTY-NOTICES.md`; the linux
   CI job fails on an empty text file
 - `CHANGELOG.md` is written for users; add an entry per release tag

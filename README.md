@@ -71,6 +71,12 @@ cmake --build build --parallel
 
 运行 `./scripts/verify-windows-archive.ps1 -Archive TransAI-win64.zip` 可以解压并检查文件和模型校验和，不会启动程序。在一次性的 Windows 测试账户中加 `-SmokeTest`，还会实际启动解压后的应用并检查单实例转发。
 
+### macOS（Apple Silicon / Intel）
+
+下载 Release 工作流的 `macos-zip` 产物，解压其中的 `TransAI-<tag>-macos-universal.zip`，将 **TransAI.app** 拖入「应用程序」。同一个包包含 arm64 和 x86_64，部署目标为 macOS 12 或更新版本，无需另装 Qt 或 OCR 模型。
+
+划词翻译需要「隐私与安全性 → 辅助功能」权限；截图翻译需要屏幕录制权限。手动输入文本翻译不需要这两项权限。当前测试包使用 ad-hoc 签名，**没有 Developer ID 签名或 Apple 公证**；Gatekeeper 可能阻止首次启动。
+
 ### Linux
 
 ```bash

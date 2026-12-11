@@ -17,11 +17,10 @@ only; the project itself has no license file yet.
 
 ## What a release artifact must include
 
-The texts themselves are vendored in `LICENSES/` (see `LICENSES/README.md`) and
-are shipped as `licenses/` in every artifact — CMake's install rule on
-Linux/macOS, `scripts/release-assets.ps1` (`Copy-LicenseFiles`) in the Windows
-publish scripts. Packaging aborts when a text is missing or empty, so a release
-cannot silently ship without them.
+The texts are vendored in [LICENSES/](LICENSES/README.md). Linux and Windows
+ship `licenses/` alongside their resources. The macOS bundle carries this
+notice, the Qt LGPL/GPL texts and the QHotkey BSD text under
+`Contents/Resources/licenses/`. It uses system Vision instead of ncnn/PP-OCR.
 
 1. **Qt** — LGPL compliance: ship the dynamically linked Qt libraries, and state
    in the about/documentation that Qt is used under the LGPL with a link to

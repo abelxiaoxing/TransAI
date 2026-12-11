@@ -75,6 +75,6 @@ phase 6 in `docs/`); what users get:
   license texts (`licenses/`); packaging refuses to run when either is missing.
   The Windows zip carries the OpenMP runtime (`libgomp-1.dll`) when the
   executable imports it.
-- Release builds are reproducible from CI: `.github/workflows/release.yml`
-  (`workflow_dispatch`) produces `TransAI-<tag>-linux-x86_64.tar.gz` and
-  `TransAI-<tag>-win64.zip`.
+- The Release workflow produces `TransAI-<tag>-linux-x86_64.tar.gz`,
+  `TransAI-<tag>-win64.zip`, and `TransAI-<tag>-macos-universal.zip`. The macOS
+  ZIP contains a standalone app for Intel and Apple Silicon with system Vision OCR.

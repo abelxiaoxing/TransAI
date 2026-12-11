@@ -16,12 +16,11 @@ add_compile_definitions(APP_VERSION="${APP_VERSION}")
 
 message(STATUS "APP_VERSION: ${APP_VERSION}")
 
-# Windows VERSIONINFO needs four integers, and APP_VERSION may be a release tag
-# such as "v1.0.0-rc1": drop the leading "v" and any suffix, fall back to the
-# project version when that leaves nothing usable.
+# Windows VERSIONINFO and macOS bundle metadata need numeric components;
+# the application itself reports the full tag (e.g. v1.0.0-rc1).
 string(REGEX REPLACE "^v" "" TRANSAI_RC_VERSION "${APP_VERSION}")
-string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.?([0-9]*)" _ "${TRANSAI_RC_VERSION}")
-if(CMAKE_MATCH_1)
+string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.?([0-9]*)" numeric_core "${TRANSAI_RC_VERSION}")
+if(numeric_core)
     set(TRANSAI_RC_MAJOR "${CMAKE_MATCH_1}")
     set(TRANSAI_RC_MINOR "${CMAKE_MATCH_2}")
     set(TRANSAI_RC_PATCH "${CMAKE_MATCH_3}")
@@ -330,13 +329,20 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
     find_library(CORE_FOUNDATION_LIBRARY CoreFoundation)
     find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 
-    set(MACOSX_BUNDLE_ICON_FILE logo.icns)
-    # And the following tells CMake where to find and install the file itself.
     set(app_icon_macos "${CMAKE_CURRENT_SOURCE_DIR}/res/logo/logo.icns")
     set_source_files_properties(${app_icon_macos} PROPERTIES
            MACOSX_PACKAGE_LOCATION "Resources")
 
-    qt_add_executable(TransAI MACOSX_BUNDLE ${app_icon_macos}
+    # A Finder install copies the .app alone. Keep the notices for the Qt and
+    # QHotkey binaries inside it, including when installed with cmake --install.
+    set(macos_notices
+        "${CMAKE_CURRENT_SOURCE_DIR}/THIRD-PARTY-NOTICES.md"
+        "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/Qt-LGPL-3.0.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/GPL-3.0.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/QHotkey-BSD-3-Clause.txt")
+    set_source_files_properties(${macos_notices} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/licenses")
+
+    qt_add_executable(TransAI MACOSX_BUNDLE ${app_icon_macos} ${macos_notices}
         ${SOURCES} ${HEADERS} ${RESOURCES}
     )
 
@@ -346,18 +352,14 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
     target_sources(TransAI PRIVATE src/ocr/VisionOcrEngine.mm)
     target_compile_definitions(TransAI PRIVATE TRANSAI_OCR_BACKEND_VISION)
 
+    set(bundle_version "${TRANSAI_RC_MAJOR}.${TRANSAI_RC_MINOR}.${TRANSAI_RC_PATCH}")
     set_target_properties(TransAI PROPERTIES
-        MACOSX_BUNDLE TRUE
-    )
+        MACOSX_BUNDLE_GUI_IDENTIFIER tinyx.me
+        MACOSX_BUNDLE_ICON_FILE logo.icns
+        MACOSX_BUNDLE_BUNDLE_VERSION "${bundle_version}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${bundle_version}")
 
 ENDIF()
-
-# Common bundle metadata shared by all platforms.
-set_target_properties(TransAI PROPERTIES
-    MACOSX_BUNDLE_GUI_IDENTIFIER tinyx.me
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-)
 
 target_include_directories(TransAI PRIVATE "src")
 
@@ -408,8 +410,10 @@ install(TARGETS TransAI
 # Third-party license texts next to the models (see LICENSES/README.md and
 # THIRD-PARTY-NOTICES.md). Vendored in-tree so a release cannot ship without
 # them, and so packaging never needs the network.
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/TransAI/licenses")
+if(NOT APPLE)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/LICENSES/"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/TransAI/licenses")
+endif()
 
 # Optional unit tests (pure-logic modules); skipped silently when Qt6::Test
 # is not installed. Run with: ctest --test-dir build
