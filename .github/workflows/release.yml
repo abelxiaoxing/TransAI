@@ -163,10 +163,16 @@ jobs:
           path: TransAI-*-win64.zip
           if-no-files-found: error
 
+  macos:
+    needs: validate-tag
+    uses: ./.github/workflows/macos-bundle.yml
+    with:
+      version: ${{ inputs.tag }}
+
   # Draft only: a human still publishes it, and nothing here can overwrite an
   # existing release (`gh release create` fails on a duplicate tag).
   release:
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     if: github.event.inputs.create_release == 'true'
     runs-on: ubuntu-24.04
     permissions:

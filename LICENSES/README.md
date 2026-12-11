@@ -1,9 +1,9 @@
 # License texts shipped with TransAI
 
-The packaging step copies this directory into the release artifact as
-`licenses/` (CMake install rule on Linux/macOS, the Windows publish scripts for
-the zips). `THIRD-PARTY-NOTICES.md` in the repository root explains which
-component each file covers and what the obligations are.
+Linux installs and Windows ZIPs carry the texts in `licenses/`. On macOS the
+Qt and QHotkey license texts and `THIRD-PARTY-NOTICES.md` are inside the app at
+`Contents/Resources/licenses/`; system Vision replaces the bundled OCR stack.
+The notices explain which components and obligations apply.
 
 | File | Covers |
 |---|---|

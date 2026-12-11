@@ -1,0 +1,77 @@
+name: macOS bundle
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ci
+      run_tests:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install universal Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.*'
+          archives: qtbase qtdeclarative
+          cache: true
+
+      - name: Build universal app
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DAPP_VERSION=$VERSION" \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake --build build --parallel "$(sysctl -n hw.ncpu)" --target ${{ inputs.run_tests && 'all' || 'TransAI' }}
+      - name: Unit tests
+        if: inputs.run_tests
+        run: ctest --test-dir build --no-tests=error --output-on-failure
+      - name: Deploy frameworks, sign and archive
+        run: bash scripts/macos-publish.sh build "build/TransAI-$VERSION-macos-universal.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-zip
+          path: build/TransAI-*-macos-universal.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-zip
+          path: dist
+      # A fresh machine, not the Qt SDK or the CMake build tree. Neither
+      # Accessibility nor Screen Recording permission is needed for this test.
+      - name: Launch the downloaded app and forward a command
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          dir="$RUNNER_TEMP/Mac 包"
+          mkdir "$dir"
+          ditto -x -k "dist/TransAI-$VERSION-macos-universal.zip" "$dir"
+          codesign --verify --deep --strict "$dir/TransAI.app"
+          swift scripts/smoke-macos.swift "$dir/TransAI.app" "$VERSION"
