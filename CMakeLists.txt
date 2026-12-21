@@ -81,6 +81,7 @@ set(HEADERS
     src/input/GlobalClickMonitor.h
     src/input/SelectionTextProvider.h
     src/input/FocusedSelection.h
+    src/input/WindowsSelectionFallbackPolicy.h
     src/capture/ScreenshotGeometry.h
     src/capture/ScreenshotCaptureService.h
     src/capture/PortalScreenshotBackend.h

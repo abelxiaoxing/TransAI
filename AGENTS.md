@@ -48,7 +48,8 @@ src/
 │   ├── ShortcutConflict.h          # Header-only "one chord = one action" arbitration (unit-tested)
 │   ├── GlobalClickMonitor.*        # Passive evdev BTN_LEFT observer for click-outside-to-hide on Wayland (context property; needs /dev/input read access)
 │   ├── SelectionTextProvider.*     # Selected-text extraction per platform (QML type)
-│   └── FocusedSelection*           # Windows UI Automation / macOS Accessibility selected text
+│   ├── FocusedSelection*           # Windows UI Automation / macOS Accessibility selected text
+│   └── WindowsSelectionFallbackPolicy.h  # Header-only Windows copy-fallback guards (terminal blocklist, clipboard allowlist, Ctrl+C sequence; unit-tested)
 ├── providers/
 │   ├── ProviderDefaults.h          # Shared provider defaults (server URLs, api-key check)
 │   ├── ApiError.h                  # Shared OpenAI-style error-payload message extraction
@@ -143,7 +144,7 @@ scripts/                            # Windows build/publish scripts
 ### Single-Instance & Selection Translation
 - `TransAI --translate-selection` / `--translate-screenshot` / `--background` / plain launch: `ApplicationCommandServer::startOrForward()` elects one listener under a per-user lock, forwards to an existing listener, and reclaims stale endpoints only under that lock.
 - Wayland: QHotkey is disabled; users bind their own desktop hotkey to `TransAI --translate-selection` / `--translate-screenshot`
-- X11: read PRIMARY; Wayland: `wl-paste --primary` with Qt primary-selection fallback. Windows reads UI Automation's focused TextPattern; macOS reads Accessibility's selected text. Never use a regular clipboard write as evidence of a selection.
+- X11: read PRIMARY; Wayland: `wl-paste --primary` with Qt primary-selection fallback. Windows reads UI Automation's focused `TextPattern` (plus `TextChildPattern` container and nearby ancestors), falling back to a guarded `Ctrl+C` copy with allowlisted clipboard snapshot/restore and sequence-number verification only for non-password, non-terminal controls that do not expose UIA selection; macOS reads Accessibility's selected text. Never use a pre-existing clipboard entry as evidence of a selection.
 
 ### Screenshot Translation (multimodal + OCR)
 - Trigger → hide window → capture → vision or OCR. OCR displays the recognized text, then translates with the captured target language and records a screenshot history entry with that text. A 20 s watchdog bounds the recognition phase. Vision keeps the original image available for retry until the preview is dismissed.

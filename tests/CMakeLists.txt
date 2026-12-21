@@ -228,6 +228,15 @@ target_include_directories(tst_applicationcommandserver PRIVATE ${CMAKE_SOURCE_D
 target_link_libraries(tst_applicationcommandserver PRIVATE Qt6::Network Qt6::Test)
 add_test(NAME tst_applicationcommandserver COMMAND tst_applicationcommandserver)
 
+# Windows copy-fallback safety policy (header-only): terminal blocklist,
+# clipboard format allowlist, and synthetic Ctrl+C keystroke ordering.
+add_executable(tst_windowsselectionfallback
+    tst_windowsselectionfallback.cpp
+)
+target_include_directories(tst_windowsselectionfallback PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_windowsselectionfallback PRIVATE Qt6::Test)
+add_test(NAME tst_windowsselectionfallback COMMAND tst_windowsselectionfallback)
+
 # Hotkey uniqueness arbitration (header-only): one chord = one action.
 add_executable(tst_shortcutconflict
     tst_shortcutconflict.cpp

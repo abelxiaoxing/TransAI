@@ -8,6 +8,10 @@
 #include <QTimer>
 #endif
 
+#if defined(Q_OS_WIN) && !defined(TRANSAI_TEST_NATIVE_SELECTION)
+#define TRANSAI_HAS_WINDOWS_COPY_FALLBACK
+#endif
+
 class QProcess;
 
 class SelectionTextProvider : public QObject
@@ -16,6 +20,7 @@ class SelectionTextProvider : public QObject
 
 public:
     explicit SelectionTextProvider(QObject* parent = nullptr);
+    ~SelectionTextProvider() override;
 
     Q_INVOKABLE void requestSelectedText();
     Q_INVOKABLE void cancelRequest();
@@ -36,6 +41,16 @@ private:
     QTimer m_nativeDeadline{this};
     bool m_nativeLookupInFlight = false;
     bool m_nativeLookupPending = false;
+#endif
+#ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
+    struct WindowsCopyState;
+    quintptr ensureClipboardOwnerWindow();
+    void startWindowsCopyFallback(quint64 request, const QString& fallbackError, quintptr targetWindow);
+    void pollWindowsCopyFallback();
+    void cancelWindowsCopyFallback(bool restoreIfChanged);
+    WindowsCopyState* m_winCopyState = nullptr;
+    quintptr m_clipboardOwnerWindow = 0;
+    QTimer m_winCopyTimer{this};
 #endif
     quint64 m_request = 0;
 };
