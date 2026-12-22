@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg1" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#222B42"/>
+      <stop offset="48%" stop-color="#141927"/>
+      <stop offset="100%" stop-color="#0B0F19"/>
+    </linearGradient>
+    <radialGradient id="amb1a" cx="24%" cy="20%" r="66%">
+      <stop offset="0%" stop-color="#5E9BFF" stop-opacity="0.40"/>
+      <stop offset="52%" stop-color="#6366F1" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0B0F19" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amb1b" cx="84%" cy="82%" r="54%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0B0F19" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="topSheen1" cx="50%" cy="0%" r="65%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#A5C9FF" stop-opacity="0.58"/>
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.34"/>
+    </linearGradient>
+    <linearGradient id="blueCard1" x1="6%" y1="4%" x2="94%" y2="96%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="46%" stop-color="#4F8BFF"/>
+      <stop offset="100%" stop-color="#7C5CFF"/>
+    </linearGradient>
+    <linearGradient id="whiteCard1" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCE9FF"/>
+    </linearGradient>
+    <linearGradient id="aGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+    <linearGradient id="sparkle1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#BAE6FD"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+    <filter id="shadow1" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#03060E" flood-opacity="0.62"/>
+    </filter>
+    <filter id="glowSpark1" x="-70%" y="-70%" width="240%" height="240%">
+      <feGaussianBlur stdDeviation="16" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="clip1">
+      <rect x="40" y="40" width="944" height="944" rx="220" ry="220"/>
+    </clipPath>
+  </defs>
+
+  <rect x="40" y="40" width="944" height="944" rx="220" ry="220" fill="url(#bg1)"/>
+  <g clip-path="url(#clip1)">
+    <rect x="40" y="40" width="944" height="944" fill="url(#amb1a)"/>
+    <rect x="40" y="40" width="944" height="944" fill="url(#amb1b)"/>
+    <rect x="40" y="40" width="944" height="440" fill="url(#topSheen1)"/>
+  </g>
+  <rect x="43" y="43" width="938" height="938" rx="217" ry="217" fill="none" stroke="url(#rim1)" stroke-width="6"/>
+
+  <!-- Subtle bottom-left curved swap arrow -->
+  <g fill="none" stroke="#7CB3FF" stroke-opacity="0.62" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 382 794 A 188 188 0 0 1 236 654"/>
+    <path d="M 276 672 L 234 648 L 216 692"/>
+  </g>
+
+  <!-- Top-Left Back Card: Electric Blue -> Violet with completely visible crisp "文" -->
+  <g filter="url(#shadow1)">
+    <rect x="148" y="148" width="424" height="424" rx="106" fill="url(#blueCard1)"/>
+    <rect x="150" y="150" width="420" height="420" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="4"/>
+    <g transform="translate(212, 210) scale(1.36)">
+      
+  <g fill="none" stroke="#FFFFFF" stroke-width="23" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 100 22 L 100 44"/>
+    <path d="M 32 62 L 168 62"/>
+    <path d="M 134 62 C 126 112 96 150 40 174"/>
+    <path d="M 66 62 C 74 112 104 150 160 174"/>
+  </g>
+
+    </g>
+  </g>
+
+  <!-- Bottom-Right Front Card: Crystal White with deep indigo-blue "A" -->
+  <g filter="url(#shadow1)">
+    <rect x="452" y="452" width="424" height="424" rx="106" fill="url(#whiteCard1)"/>
+    <rect x="454" y="454" width="420" height="420" rx="104" fill="none" stroke="#FFFFFF" stroke-width="4"/>
+    <g transform="translate(524, 522) scale(1.40)">
+      <path d="M 90 28 C 94 20 106 20 110 28 L 167 164 C 170 171 165 178 157 178 L 143 178 C 138 178 134 175 132 170 L 120 140 L 80 140 L 68 170 C 66 175 62 178 57 178 L 43 178 C 35 178 30 171 33 164 Z M 89 116 L 111 116 L 100 72 Z" fill="url(#aGrad1)" fill-rule="evenodd"/>
+    </g>
+  </g>
+
+  <!-- Luminous AI twin sparkles (top-right, generous breathing room) -->
+  <g filter="url(#glowSpark1)">
+    <path d="M 754 166 C 760.888 230.78 771.22 241.112 836 248 C 771.22 254.888 760.888 265.22 754 330 C 747.112 265.22 736.78 254.888 672 248 C 736.78 241.112 747.112 230.78 754 166 Z" fill="url(#sparkle1)"/>
+    <path d="M 838 310 C 840.856 336.86 845.14 341.144 872 344 C 845.14 346.856 840.856 351.14 838 378 C 835.144 351.14 830.86 346.856 804 344 C 830.86 341.144 835.144 336.86 838 310 Z" fill="#E0F2FE" fill-opacity="0.95"/>
+  </g>
+</svg>
