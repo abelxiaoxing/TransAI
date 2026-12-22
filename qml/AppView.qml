@@ -76,7 +76,13 @@ Item {
 
     function startTrans() {
         if (preview) {
-            translateVision()
+            const target = effectiveScreenshotTargetLang()
+            const route = setting.resolveScreenshotRoute(ocrEngine.available)
+            if (route === "ocr") {
+                startOcrForImage(preview, target)
+            } else {
+                translateVision(route === "vision-or-ocr", target)
+            }
         } else {
             translateText(inputArea.text)
         }
@@ -122,45 +128,45 @@ Item {
         return true
     }
 
-    // Screenshot routing from setting.screenshotTranslateMode: explicit
-    // "vision"/"ocr" win; "auto" picks vision when the effective model looks
-    // vision-capable, OCR otherwise (or vision as the last resort, which then
-    // shows the vision-unsupported guidance error).
-    function effectiveScreenshotMode() {
-        const mode = setting.screenshotTranslateMode
-        if (mode === "vision" || mode === "ocr") {
-            return mode
+    function startOcrForImage(image, targetLanguage) {
+        preview = null
+        beginSession("ocr", "", targetLanguage, null)
+        if (!ocrEngine.available) {
+            showScreenshotError(ocrEngine.unavailableReason || "OCR is not available on this platform")
+            return
         }
-        if (setting.isLikelyVisionModel(setting.effectiveScreenshotVisionModel())) {
-            return "vision"
-        }
-        return ocrEngine.available ? "ocr" : "vision"
+        ocrWatchdogTimer.restart()
+        ocrEngine.recognize(image)
     }
 
     // Screenshot translation entry point. The image comes from
-    // ScreenshotCaptureService; the vision path uses the screenshot vision
-    // model override, the OCR path recognizes text first and then runs it
-    // through the normal text pipeline.
+    // ScreenshotCaptureService; routing is resolved by
+    // setting.resolveScreenshotRoute(), probing vision first in auto mode and
+    // falling back to local OCR when the endpoint rejects image input.
     function startScreenshotTranslation(image) {
-        if (effectiveScreenshotMode() === "ocr") {
-            preview = null
-            beginSession("ocr", "", effectiveScreenshotTargetLang(), null)
-            if (!ocrEngine.available) {
-                showScreenshotError(ocrEngine.unavailableReason || "OCR is not available on this platform")
-                return
-            }
-            ocrWatchdogTimer.restart()
-            ocrEngine.recognize(image)
+        const target = effectiveScreenshotTargetLang()
+        const route = setting.resolveScreenshotRoute(ocrEngine.available)
+        if (route === "ocr") {
+            startOcrForImage(image, target)
         } else {
             preview = image
-            translateVision()
+            translateVision(route === "vision-or-ocr", target)
         }
     }
 
-    function translateVision() {
-        const request = beginSession("vision", "", effectiveScreenshotTargetLang(), visionService)
-        visionService.translateImage(preview, request.language, setting.provider,
-                                     setting.apiServer, setting.apiKey, setting.effectiveScreenshotVisionModel(),
+    function translateVision(allowOcrFallback, targetLanguage) {
+        const target = targetLanguage || effectiveScreenshotTargetLang()
+        const provider = setting.provider
+        const apiServer = setting.apiServer
+        const model = setting.effectiveScreenshotVisionModel()
+        const request = beginSession("vision", "", target, visionService, {
+            provider: provider,
+            apiServer: apiServer,
+            model: model,
+            allowOcrFallback: !!allowOcrFallback
+        })
+        visionService.translateImage(preview, request.language, provider,
+                                     apiServer, setting.apiKey, model,
                                      setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
     }
 
@@ -229,13 +235,23 @@ Item {
         ocrEngine.cancel()
     }
 
-    function beginSession(kind, source, language, service) {
+    function beginSession(kind, source, language, service, extra) {
         cancelSession()
         lastRawError = ""
         cacheHitKey = ""
         pendingResultText = ""
         result.text = ""
-        const request = Object.freeze({ kind: kind, source: source, language: language, service: service })
+        const meta = extra || {}
+        const request = Object.freeze({
+            kind: kind,
+            source: source,
+            language: language,
+            service: service,
+            provider: meta.provider || "",
+            apiServer: meta.apiServer || "",
+            model: meta.model || "",
+            allowOcrFallback: !!meta.allowOcrFallback
+        })
         activeRequest = request
         phase = service ? AppView.Translating : AppView.Recognizing
         return request
@@ -814,10 +830,24 @@ Item {
         readonly property var request: root.activeRequest
         target: request ? request.service : null
         function onResponseDataChanged() { root.updateResultText(target.responseData) }
-        function onTranslationFinished(text) { root.finishSession(request, text) }
+        function onTranslationFinished(text) {
+            if (request && request.kind === "vision") {
+                setting.recordVisionCapability(request.provider, request.apiServer, request.model, true)
+            }
+            root.finishSession(request, text)
+        }
         function onTranslationFailed(error) {
             // The service is already delivering its terminal signal. Detach,
             // but do not re-enter it via abort() from its finished handler.
+            if (request !== root.activeRequest) return
+            if (request.kind === "vision" && visionService.lastFailureVisionUnsupported) {
+                setting.recordVisionCapability(request.provider, request.apiServer, request.model, false)
+                if (request.allowOcrFallback && ocrEngine.available && root.preview !== null) {
+                    const fallbackImage = root.preview
+                    root.startOcrForImage(fallbackImage, request.language)
+                    return
+                }
+            }
             resultFlushTimer.stop()
             root.activeRequest = null
             root.lastRawError = error
@@ -825,6 +855,10 @@ Item {
             root.phase = AppView.Failed
         }
         function onTranslationIncomplete(partial, reason) {
+            if (request !== root.activeRequest) return
+            if (request.kind === "vision" && partial.length > 0) {
+                setting.recordVisionCapability(request.provider, request.apiServer, request.model, true)
+            }
             resultFlushTimer.stop()
             root.activeRequest = null
             result.text = partial
@@ -836,7 +870,7 @@ Item {
     Connections {
         target: ocrEngine
         function onRecognized(text) {
-            if (root.phase !== AppView.Recognizing) return
+            if (root.phase !== AppView.Recognizing || !root.activeRequest) return
             const trimmed = text.trim()
             if (trimmed.length === 0) {
                 root.showScreenshotError("No text recognized in the screenshot")

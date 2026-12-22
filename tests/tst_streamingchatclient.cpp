@@ -42,6 +42,8 @@ private slots:
     void abortEmitsStopped();
     void rejectsEmptyTextWithoutRequest();
     void visionRequestBodyCarriesImageAndPrompt();
+    void visionUnsupportedErrorRecognition();
+    void visionFailureFlagDistinguishesRejectionFromAuthAndServerErrors();
 };
 
 void TestStreamingChatClient::streamsContentToFinished()
@@ -336,6 +338,132 @@ void TestStreamingChatClient::visionRequestBodyCarriesImageAndPrompt()
     }
     QVERIFY(foundImagePart);
     QCOMPARE(body.value(QStringLiteral("model")).toString(), QStringLiteral("llava"));
+}
+
+void TestStreamingChatClient::visionUnsupportedErrorRecognition()
+{
+    const QStringList unsupportedMessages = {
+        QStringLiteral("Invalid content type. image_url is only supported by certain models."),
+        QStringLiteral("Invalid value for 'content': expected a string, got an array."),
+        QStringLiteral("Failed to deserialize the JSON body: messages[1]: data did not match any variant of untagged enum ChatCompletionRequestMessageContent"),
+        QStringLiteral("unknown variant `image_url`, expected `text`"),
+        QStringLiteral("registry.ollama.ai/library/llama3.1:8b does not support images"),
+        QStringLiteral("Cannot handle image input: mmproj is not loaded"),
+        QStringLiteral("No endpoints found that support image input"),
+        QStringLiteral("Model LocalModel is not a multimodal model"),
+        QStringLiteral("This is a text-only model"),
+        QStringLiteral("messages.1.content must be a string"),
+        QStringLiteral("json: cannot unmarshal array into Go struct field ChatMessage.content of type string"),
+        QStringLiteral("该模型不支持图片输入"),
+        QStringLiteral("当前模型仅支持文本"),
+    };
+    for (const QString& msg : unsupportedMessages) {
+        QVERIFY2(VisionTranslationService::isVisionUnsupportedError(msg), qPrintable(msg));
+    }
+
+    const QStringList unrelatedMessages = {
+        QStringLiteral("Invalid API key"),
+        QStringLiteral("Invalid API key for vision endpoint"),
+        QStringLiteral("Rate limit exceeded"),
+        QStringLiteral("Insufficient quota"),
+        QStringLiteral("backend exploded"),
+        QStringLiteral("The image is too large"),
+        QStringLiteral("Invalid image: image size exceeds limit"),
+        QStringLiteral("模型不存在"),
+        QStringLiteral("余额不足"),
+        QStringLiteral("内容包含敏感信息"),
+        QStringLiteral("Translation timed out: no data from the server"),
+    };
+    for (const QString& msg : unrelatedMessages) {
+        QVERIFY2(!VisionTranslationService::isVisionUnsupportedError(msg), qPrintable(msg));
+    }
+}
+
+void TestStreamingChatClient::visionFailureFlagDistinguishesRejectionFromAuthAndServerErrors()
+{
+    FakeChatServer server;
+    QVERIFY(server.start());
+    server.responses
+        << ScriptedResponse{ 400, "Bad Request", "application/json",
+            "{\"error\":{\"message\":\"Cannot handle image input: mmproj is not loaded\"}}", false }
+        << ScriptedResponse{ 422, "Unprocessable Entity", "application/json",
+            "{\"error\":{\"message\":\"Invalid request body\"}}", false }
+        << ScriptedResponse{ 400, "Bad Request", "application/json",
+            "{\"error\":{\"message\":\"model 'LocalModel' does not exist\"}}", false }
+        << ScriptedResponse{ 400, "Bad Request", "application/json",
+            "{\"error\":{\"message\":\"The image is too large\"}}", false }
+        << ScriptedResponse{ 400, "Bad Request", "application/json",
+            "{\"error\":{\"message\":\"余额不足\"}}", false }
+        << ScriptedResponse{ 400, "Bad Request", "application/json",
+            "{\"error\":{\"message\":\"Bad Request\"}}", false }
+        << ScriptedResponse{ 401, "Unauthorized", "application/json",
+            "{\"error\":{\"message\":\"Invalid API key for vision endpoint\"}}", false }
+        << ScriptedResponse{ 500, "Internal Server Error", "application/json",
+            "{\"error\":{\"message\":\"backend exploded\"}}", false }
+        << ScriptedResponse{ 200, "OK", "text/event-stream",
+            sseDelta(QStringLiteral("ok")) + "data: [DONE]\n\n", false };
+
+    const QString endpoint = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+    QImage image(32, 24, QImage::Format_RGB32);
+    image.fill(Qt::white);
+
+    VisionTranslationService service;
+    QSignalSpy failedSpy(&service, &StreamingChatClient::translationFailed);
+    QSignalSpy finishedSpy(&service, &StreamingChatClient::translationFinished);
+
+    // 1. Clean HTTP 400 vision rejection -> flag is true.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 1, 5000);
+    QVERIFY(service.lastFailureVisionUnsupported());
+
+    // 2. Generic HTTP 422 schema rejection on multimodal payload -> flag is true.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 2, 5000);
+    QVERIFY(service.lastFailureVisionUnsupported());
+
+    // 3. HTTP 400 "model does not exist" -> not a vision-only rejection.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 3, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
+
+    // 4. HTTP 400 "The image is too large" -> must not poison cache.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 4, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
+
+    // 5. HTTP 400 Chinese billing/quota error -> must not poison cache.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 5, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
+
+    // 6. Generic HTTP 400 without vision/schema wording -> must not poison cache.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 6, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
+
+    // 7. HTTP 401 -> never treated as vision-unsupported even if wording mentions "vision".
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 7, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
+
+    // 8. Generic HTTP 500 -> flag is false.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(failedSpy.count(), 8, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
+
+    // 9. Subsequent success clears flag.
+    service.translateImage(image, QStringLiteral("English"), QStringLiteral("ollama"),
+                           endpoint, {}, QStringLiteral("LocalModel"), 1600, 85);
+    QTRY_COMPARE_WITH_TIMEOUT(finishedSpy.count(), 1, 5000);
+    QVERIFY(!service.lastFailureVisionUnsupported());
 }
 
 QTEST_GUILESS_MAIN(TestStreamingChatClient)

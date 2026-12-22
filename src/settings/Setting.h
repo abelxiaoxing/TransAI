@@ -1,6 +1,7 @@
 #ifndef SETTING_H
 #define SETTING_H
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -32,9 +33,8 @@ class Setting : public QObject
 
     // Screenshot (multimodal) translation. Empty screenshotShortCut means
     // "not configured" (no hotkey is registered). screenshotTranslateMode is
-    // "auto" | "vision" | "ocr" (OCR falls back to vision when no backend is
-    // available; see AppView.effectiveScreenshotMode()). An empty
-    // screenshotVisionModel means "follow the current translation model".
+    // "auto" | "vision" | "ocr" (routing is resolved by resolveScreenshotRoute()).
+    // An empty screenshotVisionModel means "follow the current translation model".
     Q_PROPERTY_AUTO(QString, screenshotShortCut);
     Q_PROPERTY_AUTO(QString, screenshotTranslateMode);
     Q_PROPERTY_AUTO(QString, screenshotVisionModel);
@@ -57,6 +57,10 @@ class Setting : public QObject
     // not in config.json). Read-only UI hint; updated by loadConfig() and
     // updateConfig().
     Q_PROPERTY(bool apiKeyStoredSecurely READ apiKeyStoredSecurely NOTIFY apiKeyStoredSecurelyChanged)
+
+    // Incremented whenever a runtime vision-capability probe succeeds, fails
+    // as unsupported, or is cleared; lets QML bindings refresh live.
+    Q_PROPERTY(int visionCapabilitiesVersion READ visionCapabilitiesVersion NOTIFY visionCapabilitiesChanged)
 
     // Active-provider view, computed on demand from the per-provider values
     // above. No members and no NOTIFY signals: QML only reads these
@@ -130,6 +134,7 @@ public:
     QString provider() const { return _provider; }
 
     bool apiKeyStoredSecurely() const { return m_source == Source::Store && !openaiApiKey().isEmpty(); }
+    int visionCapabilitiesVersion() const { return m_visionCapabilitiesVersion; }
 
     int defaultWindowWidth() const { return kDefaultWindowWidth; }
     int defaultWindowHeight() const { return kDefaultWindowHeight; }
@@ -149,13 +154,6 @@ public:
         return ProviderDefaults::isPlausibleApiKey(apiKey);
     }
 
-    // Heuristic (non-blocking) check used by the settings UI to warn when
-    // the effective screenshot model probably cannot accept image input.
-    Q_INVOKABLE bool isLikelyVisionModel(const QString& modelId) const
-    {
-        return VisionModelCapability::isLikelyVisionModel(modelId);
-    }
-
     // Model actually used for screenshot translation: the explicit override
     // when set, otherwise the active provider's current model.
     Q_INVOKABLE QString effectiveScreenshotVisionModel() const
@@ -163,6 +161,20 @@ public:
         const QString overrideModel = _screenshotVisionModel.trimmed();
         return overrideModel.isEmpty() ? model() : overrideModel;
     }
+
+    // Resolves the screenshot pipeline for the active provider/server/model:
+    //   "vision"        — direct vision without fallback
+    //   "vision-or-ocr" — try vision first; fall back to local OCR on rejection
+    //   "ocr"           — direct local OCR -> text translation
+    Q_INVOKABLE QString resolveScreenshotRoute(bool ocrAvailable) const;
+    Q_INVOKABLE void recordVisionCapability(const QString& provider, const QString& apiServer,
+                                            const QString& modelId, bool supported);
+    Q_INVOKABLE void clearVisionCapabilities();
+    Q_INVOKABLE void clearVisionCapabilitiesForActiveServer();
+    // Runtime-verified status for UI hints:
+    //   "confirmed-vision" | "confirmed-text-only" | "unknown".
+    // Empty modelId defaults to effectiveScreenshotVisionModel().
+    Q_INVOKABLE QString visionModelStatus(const QString& modelId = QString()) const;
 
     Q_INVOKABLE bool loadConfig();
     Q_INVOKABLE void updateConfig();
@@ -173,6 +185,7 @@ signals:
     void openaiApiServerChanged();
     void openaiApiKeyChanged();
     void apiKeyStoredSecurelyChanged();
+    void visionCapabilitiesChanged();
 
 private:
     QString _provider;
@@ -190,6 +203,13 @@ private:
     bool m_legacySlot = false;
     bool m_readFailed = false;
     QStringList m_retiredSlots;
+    // Persisted runtime-learned vision support per (provider, server, model).
+    QHash<QString, VisionModelCapability::LearnedSupport> m_visionCapabilities;
+    int m_visionCapabilitiesVersion = 0;
+    QString visionCapabilityKey(const QString& provider, const QString& apiServer, const QString& modelId) const;
+    VisionModelCapability::LearnedSupport learnedVisionSupport(const QString& provider,
+                                                               const QString& apiServer,
+                                                               const QString& modelId) const;
     QString credentialSlot() const;
     void saveConfig(QJsonObject settings);
     bool writeConfigFile(QJsonObject& settings) const;

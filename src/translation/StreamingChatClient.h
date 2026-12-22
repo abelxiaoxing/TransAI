@@ -71,6 +71,10 @@ protected:
     // without ever emitting translationStarted (isRequesting stays false).
     void failValidation(const QString& message);
 
+    // Called right before decorateFailureMessage() on a network/server failure
+    // (never on failValidation()). httpStatus is 0 for transport/timeout errors.
+    virtual void onTerminalFailure(const QString& rawError, int httpStatus);
+
     // Last-chance rewrite of a failure message before it is recorded and
     // emitted (the vision subclass turns raw "image not supported" API
     // errors into user guidance). Default: identity.

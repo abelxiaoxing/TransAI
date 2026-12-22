@@ -45,6 +45,26 @@ QQuickItem* withText(QQuickItem* item, const QString& text)
     return nullptr;
 }
 
+class FakeOcrEngine : public OcrEngine {
+public:
+    QStringList outputs;
+    int recognizeCalls = 0;
+    int jobId = 0;
+
+    bool isAvailable() override { return true; }
+    void recognize(const QImage&) override {
+        ++recognizeCalls;
+        const int id = ++jobId;
+        const QString text = outputs.isEmpty() ? QStringLiteral("ocr text") : outputs.takeFirst();
+        QTimer::singleShot(0, this, [this, id, text]() {
+            if (id == jobId) {
+                emit recognized(text);
+            }
+        });
+    }
+    void cancel() override { ++jobId; }
+};
+
 class Page {
 public:
     Setting setting;
@@ -54,7 +74,10 @@ public:
     std::unique_ptr<OcrEngine> ocr = createUnavailableOcrEngine();
     QQuickView view;
 
-    Page() {
+    Page(std::unique_ptr<OcrEngine> customOcr = {}) {
+        if (customOcr) {
+            ocr = std::move(customOcr);
+        }
         auto* ctx = view.rootContext();
         ctx->setContextProperty("setting", &setting);
         ctx->setContextProperty("translationHistory", &history);
@@ -71,11 +94,13 @@ public:
         QVERIFY2(view.status() == QQuickView::Ready, qPrintable(view.errors().value(0).toString()));
         QVERIFY(QTest::qWaitForWindowExposed(&view));
     }
-    void openTranslator(const FakeChatServer& server) {
+    void openTranslator(const FakeChatServer& server,
+                        const QString& model = QStringLiteral("test-model"),
+                        const QString& screenshotMode = QStringLiteral("vision")) {
         setting.applyProviderConfig("ollama");
-        setting.ollamaModel("test-model");
+        setting.ollamaModel(model);
         setting.ollamaApiServer(url(server));
-        setting.screenshotTranslateMode("vision");
+        setting.screenshotTranslateMode(screenshotMode);
         setting.targetLanguage("English");
         setting.displayLanguage("en");
         open("AppView");
@@ -303,6 +328,158 @@ private slots:
         page.enter(key, newKey);
         QTRY_VERIFY_WITH_TIMEOUT(!b.receivedHeaders.isEmpty() && b.receivedHeaders.last().contains("Bearer " + newKey.toUtf8()), 3000);
         QCOMPARE(page.setting.apiKey(), newKey);
+    }
+
+    void autoModeProbesUnknownModelFallsBackToOcrAndCaches() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses
+            << ScriptedResponse{ 400, "Bad Request", "application/json",
+                "{\"error\":{\"message\":\"Cannot handle image input: mmproj is not loaded\"}}", false }
+            << answer("translated via ocr 1")
+            << answer("translated via ocr 2");
+
+        auto fakeOcr = std::make_unique<FakeOcrEngine>();
+        fakeOcr->outputs << QStringLiteral("first ocr source") << QStringLiteral("second ocr source");
+        FakeOcrEngine* ocrPtr = fakeOcr.get();
+
+        Page page(std::move(fakeOcr));
+        page.openTranslator(server, QStringLiteral("LocalModel"), QStringLiteral("auto"));
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::green);
+
+        // 1st screenshot: probes vision, gets rejected, seamlessly falls back to OCR.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("translated via ocr 1"));
+        QCOMPARE(ocrPtr->recognizeCalls, 1);
+        QCOMPARE(server.receivedBodies.size(), 2);
+        QVERIFY(server.receivedBodies[0].contains("data:image/jpeg;base64,"));
+        QVERIFY(!server.receivedBodies[1].contains("data:image/jpeg;base64,"));
+        QVERIFY(server.receivedBodies[1].contains("first ocr source"));
+        QCOMPARE(page.setting.visionModelStatus("LocalModel"), QStringLiteral("confirmed-text-only"));
+
+        // 2nd screenshot: learned capability skips vision probe completely.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("translated via ocr 2"));
+        QCOMPARE(ocrPtr->recognizeCalls, 2);
+        QCOMPARE(server.receivedBodies.size(), 3);
+        QVERIFY(!server.receivedBodies[2].contains("data:image/jpeg;base64,"));
+        QVERIFY(server.receivedBodies[2].contains("second ocr source"));
+
+        // Learned capability is persisted across restarts.
+        const Setting reloaded;
+        QCOMPARE(reloaded.visionModelStatus("LocalModel"), QStringLiteral("confirmed-text-only"));
+        QCOMPARE(reloaded.resolveScreenshotRoute(true), QStringLiteral("ocr"));
+    }
+
+    void autoModeProbesUnknownVisionModelAndCachesSuccess() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("vision translated");
+
+        auto fakeOcr = std::make_unique<FakeOcrEngine>();
+        FakeOcrEngine* ocrPtr = fakeOcr.get();
+
+        Page page(std::move(fakeOcr));
+        page.openTranslator(server, QStringLiteral("LocalModel"), QStringLiteral("auto"));
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("vision translated"));
+        QCOMPARE(ocrPtr->recognizeCalls, 0);
+        QCOMPARE(server.receivedBodies.size(), 1);
+        QVERIFY(server.receivedBodies[0].contains("data:image/jpeg;base64,"));
+        QCOMPARE(page.setting.visionModelStatus("LocalModel"), QStringLiteral("confirmed-vision"));
+
+        const Setting reloaded;
+        QCOMPARE(reloaded.visionModelStatus("LocalModel"), QStringLiteral("confirmed-vision"));
+    }
+
+    void autoModeDoesNotFallbackOnAuthError() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << ScriptedResponse{ 401, "Unauthorized", "application/json",
+            "{\"error\":{\"message\":\"Invalid API key\"}}", false };
+
+        auto fakeOcr = std::make_unique<FakeOcrEngine>();
+        FakeOcrEngine* ocrPtr = fakeOcr.get();
+
+        Page page(std::move(fakeOcr));
+        page.openTranslator(server, QStringLiteral("LocalModel"), QStringLiteral("auto"));
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::yellow);
+
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("Invalid API key"));
+        QCOMPARE(ocrPtr->recognizeCalls, 0);
+        QCOMPARE(server.receivedBodies.size(), 1);
+        QCOMPARE(page.setting.visionModelStatus("LocalModel"), QStringLiteral("unknown"));
+    }
+
+    void autoModeNeverGuessesByModelName() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses
+            << ScriptedResponse{ 400, "Bad Request", "application/json",
+                "{\"error\":{\"message\":\"deepseek-chat does not support image input\"}}", false }
+            << answer("ocr fallback answer")
+            << answer("second direct ocr answer");
+
+        auto fakeOcr = std::make_unique<FakeOcrEngine>();
+        fakeOcr->outputs << QStringLiteral("ocr source one") << QStringLiteral("ocr source two");
+        FakeOcrEngine* ocrPtr = fakeOcr.get();
+
+        Page page(std::move(fakeOcr));
+        page.openTranslator(server, QStringLiteral("deepseek-chat"), QStringLiteral("auto"));
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::cyan);
+
+        // Even for a name like "deepseek-chat", first run probes vision instead of
+        // guessing from the model string, then falls back to OCR and remembers it.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("ocr fallback answer"));
+        QCOMPARE(ocrPtr->recognizeCalls, 1);
+        QCOMPARE(server.receivedBodies.size(), 2);
+        QVERIFY(server.receivedBodies[0].contains("data:image/jpeg;base64,"));
+        QVERIFY(!server.receivedBodies[1].contains("data:image/jpeg;base64,"));
+
+        // Second run uses the remembered capability and goes straight to OCR.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("second direct ocr answer"));
+        QCOMPARE(ocrPtr->recognizeCalls, 2);
+        QCOMPARE(server.receivedBodies.size(), 3);
+        QVERIFY(!server.receivedBodies[2].contains("data:image/jpeg;base64,"));
+    }
+
+    void previewRetryHonorsUpdatedScreenshotRoute() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("vision first") << answer("ocr retry");
+
+        auto fakeOcr = std::make_unique<FakeOcrEngine>();
+        fakeOcr->outputs << QStringLiteral("ocr retry text");
+        FakeOcrEngine* ocrPtr = fakeOcr.get();
+
+        Page page(std::move(fakeOcr));
+        page.openTranslator(server, QStringLiteral("VisionModel"), QStringLiteral("auto"));
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::magenta);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("vision first"));
+
+        // Switch mode to OCR while preview is still visible; retrying must honor OCR.
+        page.setting.screenshotTranslateMode(QStringLiteral("ocr"));
+        page.click(qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("transBtn")));
+        QTRY_VERIFY(page.text("ocr retry"));
+        QCOMPARE(ocrPtr->recognizeCalls, 1);
+        QCOMPARE(server.receivedBodies.size(), 2);
+        QVERIFY(!server.receivedBodies[1].contains("data:image/jpeg;base64,"));
     }
 };
 

@@ -39,6 +39,7 @@ const char kScreenshotTranslateModeKey[] = "screenshotTranslateMode";
 const char kScreenshotVisionModelKey[] = "screenshotVisionModel";
 const char kScreenshotMaxImageWidthKey[] = "screenshotMaxImageWidth";
 const char kScreenshotJpegQualityKey[] = "screenshotJpegQuality";
+const char kVisionModelCapabilitiesKey[] = "visionModelCapabilities";
 const char kTargetLanguageKey[] = "targetLanguage";
 const char kWindowWidthKey[] = "windowWidth";
 const char kWindowHeightKey[] = "windowHeight";
@@ -314,6 +315,27 @@ bool Setting::loadConfig()
         _screenshotJpegQuality = kDefaultJpegQuality;
     }
 
+    // Runtime-learned vision capability map per (provider, server, model).
+    m_visionCapabilities.clear();
+    const QJsonObject capabilitiesObj = obj.value(kVisionModelCapabilitiesKey).toObject();
+    for (auto it = capabilitiesObj.constBegin(); it != capabilitiesObj.constEnd(); ++it) {
+        if (!it.key().isEmpty() && it.value().isBool()) {
+            const QStringList parts = it.key().split(QLatin1Char('\n'));
+            const QString key = parts.size() == 3
+                ? visionCapabilityKey(parts[0], parts[1], parts[2])
+                : it.key();
+            if (!key.isEmpty()) {
+                m_visionCapabilities.insert(
+                    key,
+                    it.value().toBool()
+                        ? VisionModelCapability::LearnedSupport::Supported
+                        : VisionModelCapability::LearnedSupport::Unsupported);
+            }
+        }
+    }
+    ++m_visionCapabilitiesVersion;
+    emit visionCapabilitiesChanged();
+
     // Main-view preference (absent = not set).
     _targetLanguage = obj.value(kTargetLanguageKey).toString();
 
@@ -414,7 +436,7 @@ void Setting::applyProviderConfig(QString provider)
 
 void Setting::updateConfig()
 {
-    saveConfig({
+    QJsonObject settings{
         {kConfigVersionKey, kConfigVersion},
         {kShortCutKey, _shortCut},
         {kProviderKey, _provider},
@@ -431,7 +453,21 @@ void Setting::updateConfig()
         {kTargetLanguageKey, _targetLanguage},
         {kWindowWidthKey, _windowWidth},
         {kWindowHeightKey, _windowHeight},
-    });
+    };
+    if (!m_visionCapabilities.isEmpty()) {
+        QJsonObject capabilitiesObj;
+        for (auto it = m_visionCapabilities.constBegin(); it != m_visionCapabilities.constEnd(); ++it) {
+            if (it.value() == VisionModelCapability::LearnedSupport::Supported) {
+                capabilitiesObj.insert(it.key(), true);
+            } else if (it.value() == VisionModelCapability::LearnedSupport::Unsupported) {
+                capabilitiesObj.insert(it.key(), false);
+            }
+        }
+        if (!capabilitiesObj.isEmpty()) {
+            settings.insert(kVisionModelCapabilitiesKey, capabilitiesObj);
+        }
+    }
+    saveConfig(settings);
 }
 
 void Setting::saveConfig(QJsonObject settings)
@@ -504,4 +540,113 @@ bool Setting::writeConfigFile(QJsonObject& obj) const
     QFile::setPermissions(m_configPath, QFile::ReadOwner | QFile::WriteOwner);
 #endif
     return true;
+}
+
+QString Setting::visionCapabilityKey(const QString& provider, const QString& apiServer, const QString& modelId) const
+{
+    const QString normProvider = ProviderDefaults::normalizedProviderName(provider);
+    const QString effectiveServer = apiServer.trimmed().isEmpty()
+        ? ProviderDefaults::defaultApiServerForProvider(normProvider)
+        : apiServer;
+    return VisionModelCapability::cacheKey(normProvider, effectiveServer, modelId);
+}
+
+VisionModelCapability::LearnedSupport Setting::learnedVisionSupport(const QString& provider,
+                                                                    const QString& apiServer,
+                                                                    const QString& modelId) const
+{
+    const QString key = visionCapabilityKey(provider, apiServer, modelId);
+    if (key.isEmpty()) {
+        return VisionModelCapability::LearnedSupport::Unknown;
+    }
+    return m_visionCapabilities.value(key, VisionModelCapability::LearnedSupport::Unknown);
+}
+
+QString Setting::resolveScreenshotRoute(bool ocrAvailable) const
+{
+    const QString modelId = effectiveScreenshotVisionModel();
+    const auto learned = learnedVisionSupport(_provider, apiServer(), modelId);
+    switch (VisionModelCapability::decideScreenshotRoute(_screenshotTranslateMode, learned, ocrAvailable)) {
+    case VisionModelCapability::ScreenshotRoute::VisionOnly:
+        return QStringLiteral("vision");
+    case VisionModelCapability::ScreenshotRoute::VisionWithOcrFallback:
+        return QStringLiteral("vision-or-ocr");
+    case VisionModelCapability::ScreenshotRoute::OcrOnly:
+        return QStringLiteral("ocr");
+    }
+    return QStringLiteral("vision");
+}
+
+void Setting::recordVisionCapability(const QString& provider, const QString& apiServer,
+                                     const QString& modelId, bool supported)
+{
+    const QString key = visionCapabilityKey(provider, apiServer, modelId);
+    if (key.isEmpty()) {
+        return;
+    }
+    const auto next = supported
+        ? VisionModelCapability::LearnedSupport::Supported
+        : VisionModelCapability::LearnedSupport::Unsupported;
+    if (m_visionCapabilities.value(key, VisionModelCapability::LearnedSupport::Unknown) == next) {
+        return;
+    }
+    m_visionCapabilities.insert(key, next);
+    ++m_visionCapabilitiesVersion;
+    emit visionCapabilitiesChanged();
+    updateConfig();
+}
+
+void Setting::clearVisionCapabilities()
+{
+    if (m_visionCapabilities.isEmpty()) {
+        return;
+    }
+    m_visionCapabilities.clear();
+    ++m_visionCapabilitiesVersion;
+    emit visionCapabilitiesChanged();
+    updateConfig();
+}
+
+void Setting::clearVisionCapabilitiesForActiveServer()
+{
+    if (m_visionCapabilities.isEmpty()) {
+        return;
+    }
+    const QString normProvider = ProviderDefaults::normalizedProviderName(_provider);
+    const QString server = apiServer();
+    const QString effectiveServer = server.trimmed().isEmpty()
+        ? ProviderDefaults::defaultApiServerForProvider(normProvider)
+        : server;
+    const QString prefix = VisionModelCapability::serverKeyPrefix(normProvider, effectiveServer);
+    bool removed = false;
+    for (auto it = m_visionCapabilities.begin(); it != m_visionCapabilities.end(); ) {
+        if (it.key().startsWith(prefix)) {
+            it = m_visionCapabilities.erase(it);
+            removed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (!removed) {
+        return;
+    }
+    ++m_visionCapabilitiesVersion;
+    emit visionCapabilitiesChanged();
+    updateConfig();
+}
+
+QString Setting::visionModelStatus(const QString& modelId) const
+{
+    const QString effective = modelId.trimmed().isEmpty() ? effectiveScreenshotVisionModel() : modelId.trimmed();
+    if (effective.isEmpty()) {
+        return QStringLiteral("unknown");
+    }
+    const auto learned = learnedVisionSupport(_provider, apiServer(), effective);
+    if (learned == VisionModelCapability::LearnedSupport::Supported) {
+        return QStringLiteral("confirmed-vision");
+    }
+    if (learned == VisionModelCapability::LearnedSupport::Unsupported) {
+        return QStringLiteral("confirmed-text-only");
+    }
+    return QStringLiteral("unknown");
 }

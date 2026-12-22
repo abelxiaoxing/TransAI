@@ -7,54 +7,53 @@ class TestVisionModelCapability : public QObject
     Q_OBJECT
 
 private slots:
-    void emptyAndUnknownAreNotVision();
-    void openAiVisionModels();
-    void vendorVisionModels();
-    void textOnlyModels();
-    void caseInsensitive();
+    void routeDecisionMatrix();
+    void cacheKeyNormalization();
 };
 
-void TestVisionModelCapability::emptyAndUnknownAreNotVision()
+void TestVisionModelCapability::routeDecisionMatrix()
 {
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel(QString()));
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel("   "));
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel("some-random-model"));
+    using VisionModelCapability::LearnedSupport;
+    using VisionModelCapability::ScreenshotRoute;
+    using VisionModelCapability::decideScreenshotRoute;
+
+    // Explicit modes always win over learned capabilities.
+    QCOMPARE(decideScreenshotRoute("vision", LearnedSupport::Unsupported, true),
+             ScreenshotRoute::VisionOnly);
+    QCOMPARE(decideScreenshotRoute("vision", LearnedSupport::Unknown, false),
+             ScreenshotRoute::VisionOnly);
+    QCOMPARE(decideScreenshotRoute("ocr", LearnedSupport::Supported, true),
+             ScreenshotRoute::OcrOnly);
+    QCOMPARE(decideScreenshotRoute("ocr", LearnedSupport::Unknown, false),
+             ScreenshotRoute::OcrOnly);
+
+    // Auto mode: never guesses from model names.
+    // - Unknown or Supported tries vision first (with OCR fallback when available).
+    // - Previously learned Unsupported jumps straight to OCR when available.
+    QCOMPARE(decideScreenshotRoute("auto", LearnedSupport::Unknown, true),
+             ScreenshotRoute::VisionWithOcrFallback);
+    QCOMPARE(decideScreenshotRoute("auto", LearnedSupport::Unknown, false),
+             ScreenshotRoute::VisionOnly);
+    QCOMPARE(decideScreenshotRoute("auto", LearnedSupport::Supported, true),
+             ScreenshotRoute::VisionWithOcrFallback);
+    QCOMPARE(decideScreenshotRoute("auto", LearnedSupport::Supported, false),
+             ScreenshotRoute::VisionOnly);
+    QCOMPARE(decideScreenshotRoute("auto", LearnedSupport::Unsupported, true),
+             ScreenshotRoute::OcrOnly);
+    QCOMPARE(decideScreenshotRoute("auto", LearnedSupport::Unsupported, false),
+             ScreenshotRoute::VisionOnly);
 }
 
-void TestVisionModelCapability::openAiVisionModels()
+void TestVisionModelCapability::cacheKeyNormalization()
 {
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("gpt-4o"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("gpt-4o-mini"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("gpt-4.1-mini"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("gpt-5.2"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("o4-mini"));
-}
-
-void TestVisionModelCapability::vendorVisionModels()
-{
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("claude-3-5-sonnet-20241022"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("gemini-2.0-flash"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("qwen2.5-vl-72b-instruct"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("glm-4v-flash"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("llava:13b"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("minicpm-v:8b"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("pixtral-large-latest"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("doubao-vision-pro-32k"));
-}
-
-void TestVisionModelCapability::textOnlyModels()
-{
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel("gpt-3.5-turbo"));
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel("deepseek-chat"));
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel("qwen3:14b"));
-    QVERIFY(!VisionModelCapability::isLikelyVisionModel("llama3.1:8b"));
-}
-
-void TestVisionModelCapability::caseInsensitive()
-{
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("GPT-4O-MINI"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("Qwen2.5-VL-7B"));
-    QVERIFY(VisionModelCapability::isLikelyVisionModel("  gpt-4o  "));
+    const QString expected = VisionModelCapability::cacheKey("openai", "https://api.example.com", "localmodel");
+    QCOMPARE(VisionModelCapability::cacheKey("OpenAI", "https://api.example.com/v1///", " LocalModel "), expected);
+    QCOMPARE(VisionModelCapability::cacheKey("openai", "https://api.example.com/v1", "localmodel"), expected);
+    QCOMPARE(VisionModelCapability::cacheKey("openai", "https://api.example.com/v1/chat/completions", "localmodel"), expected);
+    QCOMPARE(VisionModelCapability::cacheKey("ollama", "http://127.0.0.1:11434/api/tags", "qwen"),
+             VisionModelCapability::cacheKey("ollama", "http://127.0.0.1:11434", "qwen"));
+    QVERIFY(expected.startsWith(VisionModelCapability::serverKeyPrefix("OpenAI", "https://api.example.com/v1")));
+    QVERIFY(VisionModelCapability::cacheKey("openai", "https://api.example.com", "   ").isEmpty());
 }
 
 QTEST_MAIN(TestVisionModelCapability)

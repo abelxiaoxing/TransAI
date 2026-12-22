@@ -94,6 +94,12 @@ void StreamingChatClient::failValidation(const QString& message)
     emit translationFailed(m_responseError);
 }
 
+void StreamingChatClient::onTerminalFailure(const QString& rawError, int httpStatus)
+{
+    Q_UNUSED(rawError);
+    Q_UNUSED(httpStatus);
+}
+
 QString StreamingChatClient::decorateFailureMessage(const QString& error) const
 {
     return error;
@@ -153,6 +159,7 @@ void StreamingChatClient::sendPendingRequest()
 
         QString terminalError;
         bool succeeded = false;
+        const int httpStatus = currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (currentReply->error() == QNetworkReply::NoError) {
             if (m_responseError.isEmpty()) {
                 succeeded = true;
@@ -174,6 +181,7 @@ void StreamingChatClient::sendPendingRequest()
         }
 
         if (!succeeded) {
+            onTerminalFailure(terminalError, httpStatus);
             terminalError = decorateFailureMessage(terminalError);
             setResponseError(terminalError);
             if (m_reply != currentReply) {

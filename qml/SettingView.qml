@@ -317,7 +317,10 @@ Item {
                     }
                 }
                 onSaveRequested: saveConfig()
-                onDetectRequested: detectModels()
+                onDetectRequested: {
+                    setting.clearVisionCapabilitiesForActiveServer()
+                    detectModels()
+                }
             }
 
             HotkeySection {

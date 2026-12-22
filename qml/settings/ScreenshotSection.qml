@@ -126,9 +126,34 @@ SectionCard {
         leftPadding: section.fieldColumnX
         readonly property string effectiveVisionModel: section.selectedVisionModel.trim().length > 0
             ? section.selectedVisionModel.trim() : section.currentModel.trim()
-        visible: effectiveVisionModel.length > 0 && !setting.isLikelyVisionModel(effectiveVisionModel)
-        text: I18n.t("This model may not support image input. Pick a vision-capable model above if screenshot translation fails.")
-        color: section.warningColor
+        readonly property string visionStatus: {
+            void setting.visionCapabilitiesVersion
+            void setting.provider
+            void setting.openaiApiServer
+            void setting.ollamaApiServer
+            return effectiveVisionModel.length > 0 ? setting.visionModelStatus(effectiveVisionModel) : "unknown"
+        }
+        readonly property bool showAutoHint: section.translateMode === "auto"
+            && ocrEngine.available && effectiveVisionModel.length > 0
+        readonly property bool showVisionRejectedWarning: effectiveVisionModel.length > 0
+            && visionStatus === "confirmed-text-only"
+            && (section.translateMode === "vision"
+                || (section.translateMode === "auto" && !ocrEngine.available))
+        visible: showAutoHint || showVisionRejectedWarning
+        text: {
+            if (showVisionRejectedWarning) {
+                return I18n.t("This model previously rejected image input. Pick a vision-capable model or switch to Auto/OCR.")
+            }
+            if (visionStatus === "confirmed-vision") {
+                return I18n.t("Auto: verified vision support for this model.")
+            }
+            if (visionStatus === "confirmed-text-only") {
+                return I18n.t("Auto: image input rejected by this model — using local OCR.")
+            }
+            return I18n.t("Auto: tries vision first and automatically falls back to local OCR if unsupported.")
+        }
+        color: showVisionRejectedWarning ? section.warningColor
+             : (visionStatus === "confirmed-vision" ? section.accent : section.mutedForeground)
         font.pixelSize: section.fontSizeLabel
         wrapMode: Text.WordWrap
         lineHeight: 1.25

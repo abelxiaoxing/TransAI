@@ -89,6 +89,7 @@ private slots:
     void partiallyMigratedEndpointsAreNotMixed();
     void newerConfigVersionIsTolerated();
     void windowGeometryIsClampedToSharedBounds();
+    void visionCapabilitiesPersistAcrossRestart();
 
 private:
     static QString configPath()
@@ -556,6 +557,56 @@ void TestSetting::windowGeometryIsClampedToSharedBounds()
         QVERIFY(setting.defaultWindowWidth() <= setting.maxWindowWidth());
         QVERIFY(setting.defaultWindowHeight() >= setting.minWindowHeight());
         QVERIFY(setting.defaultWindowHeight() <= setting.maxWindowHeight());
+    }
+}
+
+void TestSetting::visionCapabilitiesPersistAcrossRestart()
+{
+    {
+        Setting setting;
+        setting.applyProviderConfig(QStringLiteral("openai"));
+        setting.openaiApiServer(QStringLiteral("https://local.example/v1"));
+        setting.openaiModel(QStringLiteral("LocalModel"));
+        setting.screenshotTranslateMode(QStringLiteral("auto"));
+        QCOMPARE(setting.visionModelStatus(), QStringLiteral("unknown"));
+        QCOMPARE(setting.resolveScreenshotRoute(true), QStringLiteral("vision-or-ocr"));
+
+        setting.recordVisionCapability(QStringLiteral("openai"), QStringLiteral("https://local.example/v1"),
+                                       QStringLiteral("LocalModel"), false);
+        QCOMPARE(setting.visionModelStatus(), QStringLiteral("confirmed-text-only"));
+        QCOMPARE(setting.resolveScreenshotRoute(true), QStringLiteral("ocr"));
+    }
+    {
+        Setting restarted;
+        QCOMPARE(restarted.visionModelStatus(), QStringLiteral("confirmed-text-only"));
+        QCOMPARE(restarted.resolveScreenshotRoute(true), QStringLiteral("ocr"));
+
+        restarted.recordVisionCapability(QStringLiteral("openai"), QStringLiteral("https://local.example/v1"),
+                                         QStringLiteral("LocalModel"), true);
+        QCOMPARE(restarted.visionModelStatus(), QStringLiteral("confirmed-vision"));
+        QCOMPARE(restarted.resolveScreenshotRoute(true), QStringLiteral("vision-or-ocr"));
+
+        // Equivalent server URL variants (with or without /v1) hit the same entry.
+        restarted.openaiApiServer(QStringLiteral("https://local.example"));
+        QCOMPARE(restarted.visionModelStatus(), QStringLiteral("confirmed-vision"));
+
+        // Scoped clear removes only the active provider/server entries.
+        restarted.recordVisionCapability(QStringLiteral("ollama"), QStringLiteral("http://127.0.0.1:11434"),
+                                         QStringLiteral("OllamaModel"), false);
+        restarted.clearVisionCapabilitiesForActiveServer();
+        QCOMPARE(restarted.visionModelStatus(), QStringLiteral("unknown"));
+        restarted.applyProviderConfig(QStringLiteral("ollama"));
+        restarted.ollamaApiServer(QStringLiteral("http://127.0.0.1:11434"));
+        restarted.ollamaModel(QStringLiteral("OllamaModel"));
+        QCOMPARE(restarted.visionModelStatus(), QStringLiteral("confirmed-text-only"));
+
+        restarted.clearVisionCapabilities();
+        QCOMPARE(restarted.visionModelStatus(), QStringLiteral("unknown"));
+    }
+    {
+        const Setting afterClear;
+        QCOMPARE(afterClear.visionModelStatus(), QStringLiteral("unknown"));
+        QCOMPARE(afterClear.resolveScreenshotRoute(true), QStringLiteral("vision-or-ocr"));
     }
 }
 
