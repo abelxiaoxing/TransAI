@@ -38,11 +38,15 @@ src/
 ├── main.cpp                        # Entry point, CLI, single-instance bootstrap
 ├── PropertyMacros.h                 # Q_PROPERTY_AUTO macro and common defs
 ├── app/
-│   ├── ApplicationCommandServer.*  # Local socket server for single-instance commands
+│   ├── ApplicationCommandServer.*  # Local socket server for single-instance commands (stop() releases socket/lock before update restart)
+│   ├── AutoStartManager.*          # Launch-at-login registration (Windows HKCU Run + StartupApproved, Linux XDG autostart, macOS LaunchAgents)
 │   ├── ClipboardHelper.*           # QML-facing QClipboard wrapper (context property "clipboard"; copies result text without a selection)
 │   ├── ScreenshotPreviewProvider.*  # Screenshot shown in the input panel for vision sessions (image://transai-screenshot)
 │   ├── TranslationHistory.*        # Recent-translation store (context property "translationHistory"; translation-history.json, newest-first, capped at 100) + cache lookup for repeated requests
 │   └── WindowDismissHelper.*       # Click-vs-mouse-move deactivation policy + in-window press timestamps (context property "windowDismiss")
+├── update/
+│   ├── UpdateLogic.*               # Pure SemVer, manifest/SHA256SUMS parsing, China mirror failover URL builder, package header + SHA-256 verification (unit-tested)
+│   └── UpdateService.*             # Auto-update coordinator (context property "updateService"): silent check, mirror failover download, in-place replace & restart
 ├── input/
 │   ├── GlobalShortcutManager.*     # QHotkey-based global hotkeys (QML type; disabled on Wayland); sole authority on which action owns which chord
 │   ├── ShortcutConflict.h          # Header-only "one chord = one action" arbitration (unit-tested)
@@ -87,9 +91,10 @@ qml/
 ├── main.qml                        # Main window, tray, drag, shortcuts, command dispatch
 ├── AppView.qml                     # Translation interface (session lifecycle + result panel)
 ├── MainHistoryPopup.qml            # Recent-translations popup (used by AppView)
+├── UpdatePromptOverlay.qml         # In-window update prompt + live download/verify/restart progress overlay
 ├── SettingView.qml                 # Settings page skeleton: header + section wiring, load/save orchestration
-├── settings/                       # Setting sections, in page order: Language/Provider/Model/Hotkey/Screenshot +
-│                                   #   shared SectionCard/SettingsRow/StatusPill/ShortcutRecorder
+├── settings/                       # Setting sections, in page order: General(Language+AutoStart)/Provider/Model/Hotkey/Screenshot/Update +
+│                                   #   shared SectionCard/SettingsRow/StatusPill/ShortcutRecorder/ThemedSwitch
 │                                   #   (HotkeySection holds both the selection and the screenshot recorder)
 ├── AppBackground.qml               # Shared neutral-graphite page canvas
 ├── ThemedComboBox.qml              # Shared dark-theme ComboBox (compact toolbar + settings page)

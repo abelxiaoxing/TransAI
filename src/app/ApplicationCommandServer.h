@@ -24,6 +24,9 @@ public:
     // independent instance group; both its lock and listener are per user.
     StartupResult startOrForward(const QString& command,
                                  const QString& baseName = QStringLiteral("transai-command"));
+    // Release the command listener and instance lock before handing off to a
+    // freshly launched instance (e.g. self-update restart).
+    Q_INVOKABLE void stop();
     QString errorString() const;
 
 signals:

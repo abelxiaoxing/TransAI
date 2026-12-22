@@ -7,11 +7,13 @@
 #include <QWindow>
 
 #include "app/ApplicationCommandServer.h"
+#include "app/AutoStartManager.h"
 #include "app/ClipboardHelper.h"
 #include "app/ScreenshotPreviewProvider.h"
 #include "app/TranslationHistory.h"
 #include "app/WindowDismissHelper.h"
 #include "settings/Setting.h"
+#include "update/UpdateService.h"
 #include <QIcon>
 
 #include "input/GlobalShortcutManager.h"
@@ -96,6 +98,9 @@ int main(int argc, char *argv[])
     // so no QTranslator is installed here.
 
     auto* setting = new Setting(&app);
+    auto* autoStartManager = new AutoStartManager(&app);
+    autoStartManager->syncWithPreference(setting->autoStart());
+    auto* updateService = new UpdateService(setting, &app);
     auto* windowDismiss = new WindowDismissHelper(&app);
     auto* clickMonitor = new GlobalClickMonitor(&app);
     auto* clipboard = new ClipboardHelper(&app);
@@ -121,6 +126,8 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     const QUrl url(QStringLiteral("qrc:///qml/main.qml"));
     engine.rootContext()->setContextProperty("setting", setting);
+    engine.rootContext()->setContextProperty("autoStartManager", autoStartManager);
+    engine.rootContext()->setContextProperty("updateService", updateService);
     engine.rootContext()->setContextProperty("appCommandServer", &commandServer);
     engine.rootContext()->setContextProperty("windowDismiss", windowDismiss);
     engine.rootContext()->setContextProperty("globalClickMonitor", clickMonitor);

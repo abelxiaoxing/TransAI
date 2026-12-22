@@ -66,10 +66,23 @@ ApplicationCommandServer::ApplicationCommandServer(QObject* parent)
 
 ApplicationCommandServer::~ApplicationCommandServer()
 {
-    // m_server owns the accepted sockets; destroying them can synchronously
-    // emit disconnected() after m_buffers has been destroyed.
+    stop();
+}
+
+void ApplicationCommandServer::stop()
+{
+    // Close the listener before releasing the election lock so a newly
+    // spawned process cannot connect to this exiting instance.
     for (auto it = m_buffers.cbegin(); it != m_buffers.cend(); ++it) {
         disconnect(it.key(), nullptr, this, nullptr);
+    }
+    m_buffers.clear();
+    if (m_server.isListening()) {
+        m_server.close();
+    }
+    if (m_lock) {
+        m_lock->unlock();
+        m_lock.reset();
     }
 }
 

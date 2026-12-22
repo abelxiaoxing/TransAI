@@ -4,10 +4,22 @@ All notable user-visible changes. Dates are release dates; the version in the
 binaries comes from `project(TransAI VERSION ...)` in `CMakeLists.txt` (override
 per build with `-D APP_VERSION=...`).
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-12-23
 
-First tagged version. Development happened in two larger batches (phase 5 and
-phase 6 in `docs/`); what users get:
+First official release for Windows x64 and Linux x86_64. Highlights:
+
+### Auto-Update & Launch at Login
+- **Automatic update check & one-click self-update**: checks for new releases
+  silently in the background on startup and displays an in-window update prompt
+  when the app opens (can be toggled off in Settings). Includes built-in
+  China-accelerated GitHub release mirrors with automatic failover, custom
+  mirror support, mandatory package-header + SHA-256 verification, and
+  unattended in-place replacement + restart on Windows (portable ZIP) and Linux
+  (AppImage and self-contained tarball).
+- **Launch at login**: starts TransAI quietly in the system tray (`--background`)
+  on Windows (`HKCU\...\Run` with `StartupApproved` handling), Linux (XDG
+  autostart `.desktop`), and macOS (`LaunchAgents`), automatically keeping the
+  registered path synced if a portable directory or AppImage moves.
 
 ### Translation
 - Selection translation reads the X11/Wayland primary selection, Windows UI

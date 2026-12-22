@@ -53,6 +53,19 @@ class Setting : public QObject
     Q_PROPERTY_AUTO(int, windowWidth);
     Q_PROPERTY_AUTO(int, windowHeight);
 
+    // Launch at OS login (registered with --background).
+    Q_PROPERTY_AUTO(bool, autoStart);
+
+    // Software auto-update preferences:
+    //   autoCheckUpdates    — silent background check on startup (default true)
+    //   updateMirrorMode    — "auto" (China mirrors + fallback) | "direct" | "custom"
+    //   updateCustomMirror  — user-provided proxy prefix when mode is "custom"
+    //   skippedUpdateVersion — version dismissed with "Skip this version"
+    Q_PROPERTY_AUTO(bool, autoCheckUpdates);
+    Q_PROPERTY_AUTO(QString, updateMirrorMode);
+    Q_PROPERTY_AUTO(QString, updateCustomMirror);
+    Q_PROPERTY_AUTO(QString, skippedUpdateVersion);
+
     // True when the API key currently lives in the OS keychain (and therefore
     // not in config.json). Read-only UI hint; updated by loadConfig() and
     // updateConfig().

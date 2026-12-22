@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "ScriptedHttpServer.h"
+#include "app/AutoStartManager.h"
 #include "app/ClipboardHelper.h"
 #include "app/ScreenshotPreviewProvider.h"
 #include "app/TranslationHistory.h"
@@ -21,6 +22,7 @@
 #include "providers/ModelDiscoveryService.h"
 #include "settings/Setting.h"
 #include "translation/TranslationService.h"
+#include "update/UpdateService.h"
 #include "vision/VisionTranslationService.h"
 
 namespace {
@@ -68,6 +70,8 @@ public:
 class Page {
 public:
     Setting setting;
+    AutoStartManager autoStartManager;
+    UpdateService updateService{&setting};
     TranslationHistory history;
     ScreenshotPreviewStore images;
     ClipboardHelper clipboard;
@@ -80,6 +84,8 @@ public:
         }
         auto* ctx = view.rootContext();
         ctx->setContextProperty("setting", &setting);
+        ctx->setContextProperty("autoStartManager", &autoStartManager);
+        ctx->setContextProperty("updateService", &updateService);
         ctx->setContextProperty("translationHistory", &history);
         ctx->setContextProperty("screenshotPreview", &images);
         ctx->setContextProperty("clipboard", &clipboard);

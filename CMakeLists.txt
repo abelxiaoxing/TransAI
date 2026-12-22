@@ -48,7 +48,7 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux"
         message(STATUS "Using system Qt6: ${SYSTEM_QT_PREFIX}")
     endif()
 endif()
-find_package(Qt6 REQUIRED COMPONENTS Quick Network)
+find_package(Qt6 REQUIRED COMPONENTS Quick Network Concurrent)
 if(Qt6_VERSION_MAJOR EQUAL 6 AND Qt6_VERSION_MINOR GREATER_EQUAL 5)
     qt6_policy(SET QTP0001 OLD)
 endif()
@@ -57,12 +57,15 @@ endif()
 set(HEADERS
     src/PropertyMacros.h
     src/app/ApplicationCommandServer.h
+    src/app/AutoStartManager.h
     src/app/ClipboardHelper.h
     src/app/TranslationHistory.h
     src/app/ScreenshotPreviewProvider.h
     src/app/WindowDismissHelper.h
     src/settings/Setting.h
     src/settings/SecretStore.h
+    src/update/UpdateLogic.h
+    src/update/UpdateService.h
     src/ocr/OcrEngine.h
     src/ocr/OcrModelLocator.h
     src/ocr/OcrPostProcess.h
@@ -92,11 +95,14 @@ set(HEADERS
 set(SOURCES
     src/main.cpp
     src/app/ApplicationCommandServer.cpp
+    src/app/AutoStartManager.cpp
     src/app/ClipboardHelper.cpp
     src/app/TranslationHistory.cpp
     src/app/ScreenshotPreviewProvider.cpp
     src/app/WindowDismissHelper.cpp
     src/settings/Setting.cpp
+    src/update/UpdateLogic.cpp
+    src/update/UpdateService.cpp
     src/ocr/OcrEngineFactory.cpp
     src/translation/PromptBuilder.cpp
     src/translation/StreamParser.cpp
@@ -370,9 +376,11 @@ IF (CMAKE_SYSTEM_NAME MATCHES "Windows")
         PRIVATE
         Qt6::Quick
         Qt6::Network
+        Qt6::Concurrent
 
         qhotkey
         user32
+        advapi32
         )
 ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Linux")
     # Wayland screenshot capture goes through xdg-desktop-portal over D-Bus.
@@ -383,6 +391,7 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Linux")
         PRIVATE
         Qt6::Quick
         Qt6::Network
+        Qt6::Concurrent
         Qt6::DBus
 
         qhotkey

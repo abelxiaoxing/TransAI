@@ -1,4 +1,7 @@
 build/
 build-asan/
 build-release/
+dist/
 res/ocr/models/
+__pycache__/
+*.pyc

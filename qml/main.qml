@@ -39,6 +39,10 @@ Window {
     property bool pinned: false
     // 指针最近一次离开窗口的时间戳（Date.now() 毫秒），-1 表示本次显示以来未离开过。
     property double lastPointerLeaveMs: -1
+    // 后台静默检查发现新版本时，若窗口当前隐藏（如开机自启到托盘），待下次打开窗口时自动弹出提示。
+    property bool pendingUpdatePrompt: false
+    readonly property bool hasUpdateService: typeof updateService !== "undefined" && updateService !== null
+    readonly property bool updateBlocksAutoHide: updateOverlay.shown || (hasUpdateService && updateService.downloadingOrInstalling)
 
     // 置顶开关：唯一写入口，窗口 flags 只在这里变更，并始终保留无边框标志。
     function setPinned(value) {
@@ -58,10 +62,14 @@ Window {
         mainWindow.raise()
         mainWindow.requestActivate()
         windowDismiss.ensureWindowVisible(mainWindow)
+        if (pendingUpdatePrompt && hasUpdateService && updateService.updateAvailable) {
+            pendingUpdatePrompt = false
+            updateOverlay.open()
+        }
     }
 
     function tryAutoHide() {
-        if (mainWindow.active || mainWindow.pinned || isDraggingWindow) {
+        if (mainWindow.active || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
             return
         }
         var sinceLeave = lastPointerLeaveMs < 0 ? -1 : Date.now() - lastPointerLeaveMs
@@ -297,6 +305,33 @@ Window {
     }
 
     Connections {
+        target: mainWindow.hasUpdateService ? updateService : null
+        function onAutoUpdatePromptRequested() {
+            if (mainWindow.visible) {
+                updateOverlay.open()
+            } else {
+                mainWindow.pendingUpdatePrompt = true
+            }
+        }
+        function onReadyToRestartForUpdate() {
+            settingView.flushPendingSave()
+            appCommandServer.stop()
+            Qt.quit()
+        }
+    }
+
+    Timer {
+        id: startupUpdateCheckTimer
+        interval: 2000
+        repeat: false
+        onTriggered: {
+            if (mainWindow.hasUpdateService && setting.autoCheckUpdates) {
+                updateService.checkForUpdates(true)
+            }
+        }
+    }
+
+    Connections {
         target: globalClickMonitor
         function onLeftButtonPressed() {
             // A fresh physical left-press well after an async system move/resize
@@ -309,7 +344,7 @@ Window {
                 mainWindow.usingSystemResize = false
                 mainWindow.manualResizeEdges = 0
             }
-            if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow) {
+            if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
                 return
             }
             outsideClickCheckTimer.restart()
@@ -321,7 +356,7 @@ Window {
         interval: 120
         repeat: false
         onTriggered: {
-            if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow) {
+            if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
                 return
             }
             const sincePress = windowDismiss.msecsSinceLastWindowPress()
@@ -363,6 +398,9 @@ Window {
             Qt.callLater(function() {
                 mainWindow.handleApplicationCommand(initialCommand)
             })
+        }
+        if (setting.autoCheckUpdates) {
+            startupUpdateCheckTimer.start()
         }
     }
 
@@ -477,7 +515,11 @@ Window {
 
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape) {
-                closeWindowAnimation.start()
+                if (updateOverlay.shown) {
+                    updateOverlay.dismiss()
+                } else {
+                    closeWindowAnimation.start()
+                }
                 event.accepted = true
             }
         }
@@ -517,6 +559,17 @@ Window {
                 MenuItem {
                     text: I18n.t("Show")
                     onTriggered: mainWindow.showMainWindow()
+                }
+                MenuItem {
+                    text: I18n.t("Check for Updates")
+                    onTriggered: {
+                        settingView.reload()
+                        pageStack.currentIndex = 1
+                        mainWindow.showMainWindow()
+                        if (mainWindow.hasUpdateService) {
+                            updateService.checkForUpdates(false)
+                        }
+                    }
                 }
                 MenuItem {
                     text: I18n.t("Quit")
@@ -562,11 +615,18 @@ Window {
                 onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }
                 onDragEnded: mainWindow.finishWindowDrag()
                 onDragCanceled: mainWindow.cancelWindowDrag()
+                onUpdateNowRequested: updateOverlay.openAndStartUpdate()
                 onBackClicked: {
                     settingView.flushPendingSave()
                     pageStack.currentIndex = 0
                 }
             }
+        }
+
+        UpdatePromptOverlay {
+            id: updateOverlay
+            z: 40
+            cornerRadius: windowFrame.radius
         }
 
         // Window-level top-left pin toggle (shared by translation & settings pages).

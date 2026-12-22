@@ -12,6 +12,10 @@ on:
         description: 'Version used for the artifact names (e.g. v1.0.0)'
         required: true
         default: 'v1.0.0'
+      include_macos:
+        description: 'Also build and bundle macOS universal artifact'
+        type: boolean
+        default: false
       create_release:
         description: 'Also create a draft GitHub release from the artifacts'
         type: boolean
@@ -42,14 +46,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libx11-dev libgl1-mesa-dev \
-            libxkbcommon-dev libdbus-1-dev libsecret-1-dev p7zip-full
+            libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev libsecret-1-dev \
+            p7zip-full patchelf file squashfs-tools libfuse2t64
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.9.*'
           cache: true
-          archives: qtbase qtdeclarative icu
+          archives: qtbase qtdeclarative qtwayland icu
+
+      - name: Install appimagetool
+        run: |
+          sudo curl -fsSL -o /usr/local/bin/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          sudo chmod +x /usr/local/bin/appimagetool
+          sudo mkdir -p /usr/local/share/appimage
+          sudo curl -fsSL -o /usr/local/share/appimage/runtime-x86_64 \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 
       - name: Fetch bundled OCR models
         run: ./scripts/fetch_ocr_models.sh
@@ -66,33 +80,23 @@ jobs:
             -D CMAKE_C_COMPILER_LAUNCHER=ccache -D CMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build -j$(nproc)
 
-      # Staged with the install rules, so the tarball carries bin/, the OCR
-      # models and the license texts exactly as `cmake --install` lays them out.
-      - name: Stage the install tree
+      - name: Package self-contained AppImage & tarball and smoke-test
         run: |
-          name="TransAI-$TAG-linux-x86_64"
-          cmake --install build --prefix "$PWD/stage/$name"
-          cat > "stage/$name/README.txt" <<'EOF'
-          TransAI - AI translation utility
+          ./scripts/linux-package.sh \
+            --build-dir build \
+            --qt-prefix "$Qt6_DIR" \
+            --tag "$TAG" \
+            --out-dir dist \
+            --smoke-test
+          ls -lh dist/
 
-          Run: bin/TransAI
-
-          Requirements: a Qt 6.9 runtime (qt6-base, qt6-declarative). This tarball
-          does not bundle Qt; on a distribution that lacks it, install those
-          packages first (Debian/Ubuntu: qt6-base-dev qt6-declarative-dev).
-
-          OCR: the bundled PP-OCR models are in share/TransAI/ocr/models.
-          Third-party licenses: share/TransAI/licenses, see THIRD-PARTY-NOTICES.md
-          in the repository.
-          EOF
-          tar -czf "$name.tar.gz" -C stage "$name"
-          ls -l "$name.tar.gz"
-
-      - name: Upload tarball
+      - name: Upload Linux bundles
         uses: actions/upload-artifact@v4
         with:
-          name: linux-tarball
-          path: TransAI-*-linux-x86_64.tar.gz
+          name: linux-bundles
+          path: |
+            dist/TransAI-*-linux-x86_64.AppImage
+            dist/TransAI-*-linux-x86_64.tar.gz
           if-no-files-found: error
 
   windows:
@@ -165,6 +169,7 @@ jobs:
 
   macos:
     needs: validate-tag
+    if: github.event.inputs.include_macos == 'true'
     uses: ./.github/workflows/macos-bundle.yml
     with:
       version: ${{ inputs.tag }}
@@ -173,22 +178,36 @@ jobs:
   # existing release (`gh release create` fails on a duplicate tag).
   release:
     needs: [linux, windows, macos]
-    if: github.event.inputs.create_release == 'true'
+    if: >-
+      always() &&
+      github.event.inputs.create_release == 'true' &&
+      needs.linux.result == 'success' &&
+      needs.windows.result == 'success' &&
+      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
+      - name: Generate SHA256SUMS.txt and latest.json
+        run: |
+          python3 scripts/generate-release-manifest.py \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dist-dir dist
+
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -l dist
+          ls -lh dist
           gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "TransAI $TAG" \
             --generate-notes \

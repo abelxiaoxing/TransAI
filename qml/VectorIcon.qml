@@ -260,6 +260,23 @@ Canvas {
             ctx.beginPath()
             ctx.arc(12, 15.8, 0.9, 0, Math.PI * 2)
             ctx.fill()
+        } else if (name === "download") {
+            ctx.beginPath()
+            ctx.moveTo(12, 4.5)
+            ctx.lineTo(12, 14.5)
+            ctx.moveTo(8.0, 10.8)
+            ctx.lineTo(12, 14.8)
+            ctx.lineTo(16.0, 10.8)
+            ctx.stroke()
+
+            ctx.beginPath()
+            ctx.moveTo(5.2, 17.0)
+            ctx.lineTo(5.2, 18.2)
+            ctx.quadraticCurveTo(5.2, 19.5, 6.5, 19.5)
+            ctx.lineTo(17.5, 19.5)
+            ctx.quadraticCurveTo(18.8, 19.5, 18.8, 18.2)
+            ctx.lineTo(18.8, 17.0)
+            ctx.stroke()
         }
 
         ctx.restore()

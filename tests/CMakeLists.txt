@@ -93,6 +93,7 @@ add_test(NAME tst_streamingchatclient COMMAND tst_streamingchatclient)
 # Exercise actual AppView / Settings controls against loopback endpoints.
 add_executable(tst_appflows tst_appflows.cpp ${chat_sources}
     ${CMAKE_SOURCE_DIR}/TransAI.qrc
+    ${CMAKE_SOURCE_DIR}/src/app/AutoStartManager.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ClipboardHelper.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ScreenshotPreviewProvider.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TranslationHistory.cpp
@@ -100,9 +101,14 @@ add_executable(tst_appflows tst_appflows.cpp ${chat_sources}
     ${CMAKE_SOURCE_DIR}/src/ocr/OcrEngineNull.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/ModelDiscoveryService.cpp
     ${CMAKE_SOURCE_DIR}/src/settings/Setting.cpp
-    ${CMAKE_SOURCE_DIR}/src/settings/SecretStoreNull.cpp)
+    ${CMAKE_SOURCE_DIR}/src/settings/SecretStoreNull.cpp
+    ${CMAKE_SOURCE_DIR}/src/update/UpdateLogic.cpp
+    ${CMAKE_SOURCE_DIR}/src/update/UpdateService.cpp)
 target_include_directories(tst_appflows PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(tst_appflows PRIVATE Qt6::Quick Qt6::Network Qt6::Test)
+target_link_libraries(tst_appflows PRIVATE Qt6::Quick Qt6::Network Qt6::Concurrent Qt6::Test)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    target_link_libraries(tst_appflows PRIVATE advapi32)
+endif()
 add_test(NAME tst_appflows COMMAND tst_appflows)
 set_tests_properties(tst_appflows PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
@@ -247,3 +253,29 @@ target_include_directories(tst_shortcutconflict PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # also runs on headless CI runners.
 target_link_libraries(tst_shortcutconflict PRIVATE Qt6::Gui Qt6::Test)
 add_test(NAME tst_shortcutconflict COMMAND tst_shortcutconflict)
+
+# Launch-at-login formatting & file helpers.
+add_executable(tst_autostart
+    tst_autostart.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/AutoStartManager.cpp
+)
+target_include_directories(tst_autostart PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_autostart PRIVATE Qt6::Test)
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    target_link_libraries(tst_autostart PRIVATE advapi32)
+endif()
+add_test(NAME tst_autostart COMMAND tst_autostart)
+
+# Auto-update logic (SemVer, manifest/SHA256SUMS parsing, China mirror failover,
+# package header + SHA-256 verification) + loopback UpdateService E2E flow.
+add_executable(tst_update
+    tst_update.cpp
+    ${CMAKE_SOURCE_DIR}/src/update/UpdateLogic.cpp
+    ${CMAKE_SOURCE_DIR}/src/update/UpdateService.cpp
+    ${CMAKE_SOURCE_DIR}/src/settings/Setting.cpp
+    ${CMAKE_SOURCE_DIR}/src/settings/SecretStoreNull.cpp
+)
+target_include_directories(tst_update PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_update PRIVATE Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Test)
+add_test(NAME tst_update COMMAND tst_update)
+set_tests_properties(tst_update PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

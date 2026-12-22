@@ -11,6 +11,7 @@ import "settings"
 Item {
     id: root
     signal backClicked()
+    signal updateNowRequested()
     signal dragStarted(real globalX, real globalY)
     signal dragMoved(real globalX, real globalY)
     signal dragEnded()
@@ -80,10 +81,21 @@ Item {
         hotkeySection.shortcut = setting.shortCut
         hotkeySection.screenshotShortcut = setting.screenshotShortCut
         languageSection.languageIndex = displayLanguageIndex(setting.displayLanguage)
+        languageSection.autoStartError = ""
+        if (typeof autoStartManager !== "undefined" && autoStartManager !== null) {
+            autoStartManager.refresh()
+            languageSection.autoStartEnabled = autoStartManager.enabled
+        } else {
+            languageSection.autoStartEnabled = setting.autoStart
+        }
 
         screenshotSection.restoreMode(setting.screenshotTranslateMode)
         screenshotSection.restoreVisionModel(setting.screenshotVisionModel)
         screenshotSection.restoreAdvanced(setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
+
+        updateSection.autoCheckEnabled = setting.autoCheckUpdates
+        updateSection.restoreMirrorMode(setting.updateMirrorMode)
+        updateSection.customMirrorText = setting.updateCustomMirror
 
         ready = true
         Qt.callLater(detectModels)
@@ -101,6 +113,10 @@ Item {
         setting.shortCut = hotkeySection.shortcut
         setting.screenshotShortCut = hotkeySection.screenshotShortcut
         setting.displayLanguage = displayLanguageFromIndex(languageSection.languageIndex)
+        setting.autoStart = languageSection.autoStartEnabled
+        setting.autoCheckUpdates = updateSection.autoCheckEnabled
+        setting.updateMirrorMode = updateSection.mirrorMode
+        setting.updateCustomMirror = updateSection.customMirrorText.trim()
         setting.screenshotTranslateMode = screenshotSection.translateMode
         setting.screenshotVisionModel = screenshotSection.selectedVisionModel.trim()
         if (screenshotSection.maxImageWidth() > 0) {
@@ -314,6 +330,17 @@ Item {
             LanguageSection {
                 id: languageSection
                 onLanguageActivated: saveConfig()
+                onAutoStartToggled: function(enabled) {
+                    if (typeof autoStartManager !== "undefined" && autoStartManager !== null) {
+                        const ok = autoStartManager.setEnabled(enabled)
+                        languageSection.autoStartEnabled = autoStartManager.enabled
+                        languageSection.autoStartError = ok ? "" : autoStartManager.lastError
+                        if (!ok) {
+                            return
+                        }
+                    }
+                    saveConfig()
+                }
             }
 
             ProviderSection {
@@ -376,6 +403,16 @@ Item {
                 currentModel: root.selectedModel
                 onEdited: saveConfigSoon()
                 onSaveRequested: saveConfig()
+            }
+
+            UpdateSection {
+                id: updateSection
+                onEdited: saveConfigSoon()
+                onSaveRequested: saveConfig()
+                onUpdateNowRequested: {
+                    flushPendingSave()
+                    root.updateNowRequested()
+                }
             }
         }
     }

@@ -43,6 +43,11 @@ const char kVisionModelCapabilitiesKey[] = "visionModelCapabilities";
 const char kTargetLanguageKey[] = "targetLanguage";
 const char kWindowWidthKey[] = "windowWidth";
 const char kWindowHeightKey[] = "windowHeight";
+const char kAutoStartKey[] = "autoStart";
+const char kAutoCheckUpdatesKey[] = "autoCheckUpdates";
+const char kUpdateMirrorModeKey[] = "updateMirrorMode";
+const char kUpdateCustomMirrorKey[] = "updateCustomMirror";
+const char kSkippedUpdateVersionKey[] = "skippedUpdateVersion";
 const char kConfigVersionKey[] = "configVersion";
 constexpr int kConfigVersion = 2;
 constexpr int kDefaultMaxImageWidth = 1600;
@@ -157,6 +162,10 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
     // Window geometry: 0 = not set (QML falls back to its default geometry).
     _windowWidth = 0;
     _windowHeight = 0;
+    // System & update defaults.
+    _autoStart = false;
+    _autoCheckUpdates = true;
+    _updateMirrorMode = QStringLiteral("auto");
     // First launch (config without a displayLanguage key) follows the system
     // UI language; normalizedDisplayLanguage handles that fallback.
     _displayLanguage = normalizedDisplayLanguage(QString());
@@ -345,6 +354,36 @@ bool Setting::loadConfig()
     const int windowHeight = obj.value(kWindowHeightKey).toInt(0);
     _windowHeight = (windowHeight >= kMinWindowHeight && windowHeight <= kMaxWindowHeight) ? windowHeight : 0;
 
+    // Launch-at-login & auto-update settings (absent = defaults).
+    const bool parsedAutoStart = obj.value(kAutoStartKey).toBool(false);
+    if (_autoStart != parsedAutoStart) {
+        _autoStart = parsedAutoStart;
+        emit autoStartChanged();
+    }
+    const bool parsedAutoCheck = obj.value(kAutoCheckUpdatesKey).toBool(true);
+    if (_autoCheckUpdates != parsedAutoCheck) {
+        _autoCheckUpdates = parsedAutoCheck;
+        emit autoCheckUpdatesChanged();
+    }
+    const QString rawMirrorMode = obj.value(kUpdateMirrorModeKey).toString().trimmed().toLower();
+    const QString parsedMirrorMode = (rawMirrorMode == QLatin1String("direct") || rawMirrorMode == QLatin1String("custom"))
+        ? rawMirrorMode
+        : QStringLiteral("auto");
+    if (_updateMirrorMode != parsedMirrorMode) {
+        _updateMirrorMode = parsedMirrorMode;
+        emit updateMirrorModeChanged();
+    }
+    const QString parsedCustomMirror = obj.value(kUpdateCustomMirrorKey).toString().trimmed();
+    if (_updateCustomMirror != parsedCustomMirror) {
+        _updateCustomMirror = parsedCustomMirror;
+        emit updateCustomMirrorChanged();
+    }
+    const QString parsedSkippedVersion = obj.value(kSkippedUpdateVersionKey).toString().trimmed();
+    if (_skippedUpdateVersion != parsedSkippedVersion) {
+        _skippedUpdateVersion = parsedSkippedVersion;
+        emit skippedUpdateVersionChanged();
+    }
+
     const QString parsedDisplayLanguage = normalizedDisplayLanguage(obj.value(kDisplayLanguageKey).toString());
     if (_displayLanguage != parsedDisplayLanguage) {
         _displayLanguage = parsedDisplayLanguage;
@@ -453,6 +492,11 @@ void Setting::updateConfig()
         {kTargetLanguageKey, _targetLanguage},
         {kWindowWidthKey, _windowWidth},
         {kWindowHeightKey, _windowHeight},
+        {kAutoStartKey, _autoStart},
+        {kAutoCheckUpdatesKey, _autoCheckUpdates},
+        {kUpdateMirrorModeKey, _updateMirrorMode},
+        {kUpdateCustomMirrorKey, _updateCustomMirror},
+        {kSkippedUpdateVersionKey, _skippedUpdateVersion},
     };
     if (!m_visionCapabilities.isEmpty()) {
         QJsonObject capabilitiesObj;

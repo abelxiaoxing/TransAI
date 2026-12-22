@@ -2,12 +2,13 @@
 param (
     [Parameter(Mandatory)][string] $archiveName,
     [Parameter(Mandatory)][string] $targetName,
-    [string] $Qt6_DIR = $env:QT_ROOT_DIR
+    [string] $Qt6_DIR = $env:QT_ROOT_DIR,
+    [string[]] $BuildDirs = @('build')
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/release-assets.ps1"
 
-Publish-WindowsArchive $archiveName $targetName -BuildDirs 'build' -QtRoot $Qt6_DIR -CopyRuntime {
+Publish-WindowsArchive $archiveName $targetName -BuildDirs $BuildDirs -QtRoot $Qt6_DIR -CopyRuntime {
     param($stage, $exe)
     $runtime = @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')
     if (Test-BinaryImportsDll $exe 'libgomp-1.dll') { $runtime += 'libgomp-1.dll' }
