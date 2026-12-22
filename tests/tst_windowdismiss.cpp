@@ -22,6 +22,7 @@ private slots:
     void nonPressEventsAreIgnored();
     void offscreenPlatformNeverAutoHides();
     void untrackedNullWindowIsIgnored();
+    void framelessStyleNoOpsOffscreen();
     void staysOnSecondaryScreen();
 };
 
@@ -75,6 +76,16 @@ void TestWindowDismiss::untrackedNullWindowIsIgnored() {
     WindowDismissHelper helper;
     helper.trackWindow(nullptr);  // must not crash
     QCOMPARE(helper.msecsSinceLastWindowPress(), qint64(-1));
+}
+
+void TestWindowDismiss::framelessStyleNoOpsOffscreen() {
+    WindowDismissHelper helper;
+    QVERIFY(!helper.useTransparentRoundedWindow());
+    QVERIFY(!helper.usesNativeBorder());
+    helper.applyFramelessWindowStyle(nullptr);
+    QWindow window;
+    helper.applyFramelessWindowStyle(&window);
+    QVERIFY(!helper.usesNativeBorder());
 }
 
 void TestWindowDismiss::staysOnSecondaryScreen() {

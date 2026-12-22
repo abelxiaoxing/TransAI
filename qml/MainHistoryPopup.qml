@@ -2,32 +2,35 @@ import QtQuick
 import QtQuick.Controls
 import "."
 
-// Recent-translations popup (newest first). Reads the "translationHistory"
-// context property directly; the owning view decides what selecting an entry
-// restores (via entryActivated) and closes the popup.
-//
-// Lives in the window scene like any other in-window popup, so main.qml's
-// click-outside logic treats it as "inside the window".
+// Recent-translations popup (newest first). Lives in the window scene like any
+// other in-window popup, so main.qml's click-outside logic treats it as inside.
 Popup {
     id: popup
 
-    // The selected history entry (a QVariantMap: type/source/result/...).
     signal entryActivated(var entry)
     property bool clearFailed: false
-    onClosed: clearFailed = false
+    // Timestamp of the last close so clicking the toggle button while open
+    // (which closes on press via CloseOnPressOutside) does not immediately
+    // re-open the popup on release.
+    property double closedAt: 0
+    onClosed: {
+        clearFailed = false
+        closedAt = Date.now()
+    }
 
     x: 10
-    y: 46
+    y: 44
     width: parent ? parent.width - 20 : 0
-    height: Math.min(parent ? parent.height - 90 : 0, contentColumn.implicitHeight + 20)
+    height: Math.min(parent ? parent.height - 60 : 0, contentColumn.implicitHeight + 20)
     padding: 10
     modal: false
     dim: false
+
     background: Rectangle {
-        radius: 8
-        color: ThemeColors.panelColor
+        radius: 10
+        color: ThemeColors.surfaceElevated
         border.width: 1
-        border.color: ThemeColors.borderActive
+        border.color: ThemeColors.popupBorder
     }
 
     contentItem: Column {
@@ -36,25 +39,40 @@ Popup {
 
         Item {
             width: contentColumn.width
-            height: 22
+            height: 24
 
             Text {
                 anchors.left: parent.left
+                anchors.leftMargin: 2
                 anchors.verticalCenter: parent.verticalCenter
                 text: I18n.t("History")
-                color: ThemeColors.accent
-                font.pixelSize: 16
+                color: ThemeColors.foreground
+                font.pixelSize: 13
                 font.weight: Font.DemiBold
             }
 
-            Text {
+            Rectangle {
+                id: clearChip
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 visible: translationHistory.entries.length > 0
-                text: I18n.t("Clear")
-                color: clearArea.containsMouse ? ThemeColors.accentHover : ThemeColors.mutedForeground
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                height: 22
+                width: clearText.implicitWidth + 14
+                radius: 6
+                color: clearArea.containsMouse ? ThemeColors.errorBg : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Clear")
+                Accessible.onPressAction: clearArea.clicked(null)
+
+                Text {
+                    id: clearText
+                    anchors.centerIn: parent
+                    text: I18n.t("Clear")
+                    color: clearArea.containsMouse ? ThemeColors.error : ThemeColors.mutedForeground
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+
                 MouseArea {
                     id: clearArea
                     anchors.fill: parent
@@ -65,11 +83,18 @@ Popup {
             }
         }
 
+        Rectangle {
+            width: contentColumn.width
+            height: 1
+            color: ThemeColors.border
+        }
+
         Text {
             visible: popup.clearFailed
             width: contentColumn.width
             text: I18n.t("Could not clear history. Check disk space and file permissions.")
             color: ThemeColors.error
+            font.pixelSize: 12
             wrapMode: Text.Wrap
         }
 
@@ -78,57 +103,81 @@ Popup {
             width: contentColumn.width
             horizontalAlignment: Text.AlignHCenter
             text: I18n.t("No history yet")
-            color: ThemeColors.mutedForeground
+            color: ThemeColors.subtleForeground
             font.pixelSize: 12
-            topPadding: 18
-            bottomPadding: 18
+            topPadding: 20
+            bottomPadding: 20
         }
 
         ListView {
             id: entryList
             visible: translationHistory.entries.length > 0
             width: contentColumn.width
-            height: Math.min(contentHeight, popup.parent ? popup.parent.height - 160 : contentHeight)
+            height: Math.min(contentHeight, popup.parent ? Math.max(120, popup.parent.height - 130) : contentHeight)
             clip: true
-            spacing: 6
+            spacing: 5
+            boundsBehavior: Flickable.StopAtBounds
             model: translationHistory.entries
 
             ScrollBar.vertical: ScrollBar {
+                id: historyScrollBar
                 policy: entryList.contentHeight > entryList.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
                 width: 6
+                padding: 1
+                background: Item {}
+                contentItem: Rectangle {
+                    implicitWidth: 4
+                    radius: 2
+                    color: historyScrollBar.pressed || historyScrollBar.hovered
+                        ? ThemeColors.scrollbarThumbHover
+                        : ThemeColors.scrollbarThumb
+                }
             }
 
             delegate: Rectangle {
                 required property var modelData
                 width: entryList.width
-                height: entryColumn.implicitHeight + 14
-                radius: 6
-                color: entryArea.containsMouse ? Qt.alpha(ThemeColors.accent, 0.14) : ThemeColors.panelColorAlt
+                height: entryColumn.implicitHeight + 16
+                radius: 8
+                color: entryArea.containsMouse ? ThemeColors.surfaceHover : ThemeColors.panelColor
                 border.width: 1
-                border.color: ThemeColors.border
+                border.color: entryArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.border
+                Behavior on color { ColorAnimation { duration: 100 } }
 
                 Column {
                     id: entryColumn
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.margins: 8
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
                     spacing: 3
 
-                    Text {
+                    Row {
                         width: parent.width
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        // Screenshot entries keep the recognized text as their
-                        // source (when OCR produced one); the type marker keeps
-                        // them distinguishable.
-                        text: modelData.type === "screenshot"
-                              ? (modelData.source.length > 0
-                                 ? I18n.t("[Screenshot]") + " " + modelData.source.replace(/\s+/g, " ")
-                                 : I18n.t("[Screenshot]"))
-                              : modelData.source.replace(/\s+/g, " ")
-                        color: ThemeColors.mutedForeground
-                        font.pixelSize: 12
+                        spacing: 5
+
+                        VectorIcon {
+                            visible: modelData.type === "screenshot"
+                            width: 12
+                            height: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "image"
+                            color: ThemeColors.accent
+                        }
+
+                        Text {
+                            width: modelData.type === "screenshot" ? parent.width - 17 : parent.width
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            text: modelData.type === "screenshot"
+                                  ? (modelData.source.length > 0
+                                     ? I18n.t("[Screenshot]") + " " + modelData.source.replace(/\s+/g, " ")
+                                     : I18n.t("[Screenshot]"))
+                                  : modelData.source.replace(/\s+/g, " ")
+                            color: ThemeColors.mutedForeground
+                            font.pixelSize: 12
+                        }
                     }
 
                     Text {
@@ -136,9 +185,10 @@ Popup {
                         elide: Text.ElideRight
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
+                        lineHeight: 1.35
                         text: modelData.result
                         color: ThemeColors.foreground
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                     }
                 }
 

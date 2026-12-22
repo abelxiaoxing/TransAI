@@ -2,45 +2,26 @@ import QtQuick
 import QtQuick.Controls
 import ".."
 
-// "Screenshot Translation" card: routing mode combo, vision-model override
-// combo, capability warning and the advanced image options. Extracted from
-// SettingView.qml; persistence stays in SettingView (edited/saveRequested
-// signals, restore* functions). The screenshot hotkey lives in the Global
-// Hotkey card (HotkeySection) together with the selection hotkey.
+// "Screenshot Translation" card: routing mode, vision model override,
+// capability warning and collapsible advanced image encoding controls.
 SectionCard {
     id: section
     title: I18n.t("Screenshot Translation")
 
-    readonly property color mutedForeground: ThemeColors.mutedForeground
-    readonly property color fieldColor: ThemeColors.fieldColor
-    readonly property color fieldColorFocus: ThemeColors.fieldColorFocus
-    readonly property color borderColor: ThemeColors.border
-    readonly property color borderActive: ThemeColors.borderActive
-    readonly property color warningColor: ThemeColors.warningText
-    readonly property int fontSizeLabel: 13
-    readonly property int fontSizeSmall: 14
-    readonly property int fontSizeNormal: 15
-    readonly property real radius: 10
-    readonly property int controlHeight: 40
+    readonly property int fontSizeHint: 12
+    readonly property int fontSizeNormal: 13
+    readonly property real controlRadius: 8
+    readonly property int controlHeight: 34
 
-    // Stored vision-model override; "" = follow the current model.
     property string selectedVisionModel: ""
-    // Screenshot routing mode: "auto" | "vision" | "ocr" (persisted as
-    // setting.screenshotTranslateMode).
     property string translateMode: "auto"
-    // The active provider's current model (for the capability warning).
     property string currentModel: ""
-    // Detected models from the Model card (combo entries).
     property var detector: null
     property bool advancedExpanded: false
 
-    // Debounced-save-worthy edits (advanced number fields).
     signal edited()
-    // Immediate-save changes (mode / vision model combos).
     signal saveRequested()
 
-    // Vision-model combo entries: "follow current" first, then the stored
-    // override (when absent from the detected list) and the detected models.
     function visionModelChoices() {
         const choices = [I18n.t("Follow current model")]
         const stored = selectedVisionModel.trim()
@@ -63,13 +44,11 @@ SectionCard {
         jpegQualityInput.text = String(jpegQuality)
     }
 
-    // Combo index order: Auto / Vision model / OCR.
     function restoreMode(mode) {
         translateMode = (mode === "vision" || mode === "ocr") ? mode : "auto"
         modeCombo.currentIndex = translateMode === "vision" ? 1 : (translateMode === "ocr" ? 2 : 0)
     }
 
-    // Parsed advanced values; -1 when the current input is not acceptable.
     function maxImageWidth() {
         return maxWidthInput.acceptableInput ? parseInt(maxWidthInput.text) : -1
     }
@@ -94,17 +73,14 @@ SectionCard {
     Text {
         width: parent.width
         leftPadding: section.fieldColumnX
-        // OCR needs a backend: the bundled RapidOCR models on Linux/Windows,
-        // the Vision framework on macOS (always available). The engine reports
-        // the specific reason (missing models, tesseract not installed, ...).
         visible: section.translateMode === "ocr" && !ocrEngine.available
         text: ocrEngine.unavailableReason.length > 0
               ? I18n.t(ocrEngine.unavailableReason)
               : I18n.t("OCR is not available on this platform")
-        color: section.warningColor
-        font.pixelSize: section.fontSizeLabel
+        color: ThemeColors.warningText
+        font.pixelSize: section.fontSizeHint
         wrapMode: Text.WordWrap
-        lineHeight: 1.25
+        lineHeight: 1.35
     }
 
     SettingsRow {
@@ -152,21 +128,41 @@ SectionCard {
             }
             return I18n.t("Auto: tries vision first and automatically falls back to local OCR if unsupported.")
         }
-        color: showVisionRejectedWarning ? section.warningColor
-             : (visionStatus === "confirmed-vision" ? section.accent : section.mutedForeground)
-        font.pixelSize: section.fontSizeLabel
+        color: showVisionRejectedWarning ? ThemeColors.warningText
+             : (visionStatus === "confirmed-vision" ? ThemeColors.success : ThemeColors.mutedForeground)
+        font.pixelSize: section.fontSizeHint
         wrapMode: Text.WordWrap
-        lineHeight: 1.25
+        lineHeight: 1.35
     }
 
-    Text {
-        text: (section.advancedExpanded ? "▾ " : "▸ ") + I18n.t("Advanced")
-        color: advancedToggleArea.containsMouse ? section.accentHover : section.mutedForeground
-        font.pixelSize: section.fontSizeSmall
-        font.weight: Font.DemiBold
+    Item {
+        width: advancedRow.implicitWidth
+        height: 22
         Accessible.role: Accessible.Button
         Accessible.name: I18n.t("Advanced")
         Accessible.onPressAction: advancedToggleArea.clicked(null)
+
+        Row {
+            id: advancedRow
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 5
+
+            VectorIcon {
+                width: 12
+                height: 12
+                anchors.verticalCenter: parent.verticalCenter
+                name: section.advancedExpanded ? "chevron-down" : "chevron-right"
+                color: advancedToggleArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
+            }
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.t("Advanced")
+                color: advancedToggleArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
+                font.pixelSize: 12
+                font.weight: Font.Medium
+            }
+        }
 
         MouseArea {
             id: advancedToggleArea
@@ -179,7 +175,7 @@ SectionCard {
 
     Column {
         width: parent.width
-        spacing: 10
+        spacing: 9
         visible: section.advancedExpanded
 
         SettingsRow {
@@ -187,22 +183,25 @@ SectionCard {
 
             TextField {
                 id: maxWidthInput
-                width: 140
+                width: 120
                 height: section.controlHeight
-                color: section.foreground
+                color: ThemeColors.foreground
+                selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
+                selectedTextColor: ThemeColors.foreground
                 font.pixelSize: section.fontSizeNormal
-                leftPadding: 14
-                rightPadding: 14
+                leftPadding: 11
+                rightPadding: 11
                 verticalAlignment: TextInput.AlignVCenter
                 validator: IntValidator { bottom: 512; top: 8192 }
                 onTextChanged: section.edited()
 
                 background: Rectangle {
-                    color: maxWidthInput.activeFocus ? section.fieldColorFocus : section.fieldColor
-                    radius: section.radius
+                    color: maxWidthInput.activeFocus ? ThemeColors.fieldColorFocus : ThemeColors.fieldColor
+                    radius: section.controlRadius
                     border.width: 1
-                    border.color: maxWidthInput.activeFocus ? section.borderActive : (maxWidthInput.hovered ? Qt.alpha(section.accent, 0.55) : section.borderColor)
-                    Behavior on color { ColorAnimation { duration: 160 } }
+                    border.color: maxWidthInput.activeFocus ? ThemeColors.borderActive
+                                : (maxWidthInput.hovered ? ThemeColors.borderStrong : ThemeColors.border)
+                    Behavior on color { ColorAnimation { duration: 120 } }
                 }
             }
         }
@@ -212,22 +211,25 @@ SectionCard {
 
             TextField {
                 id: jpegQualityInput
-                width: 140
+                width: 120
                 height: section.controlHeight
-                color: section.foreground
+                color: ThemeColors.foreground
+                selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
+                selectedTextColor: ThemeColors.foreground
                 font.pixelSize: section.fontSizeNormal
-                leftPadding: 14
-                rightPadding: 14
+                leftPadding: 11
+                rightPadding: 11
                 verticalAlignment: TextInput.AlignVCenter
                 validator: IntValidator { bottom: 10; top: 100 }
                 onTextChanged: section.edited()
 
                 background: Rectangle {
-                    color: jpegQualityInput.activeFocus ? section.fieldColorFocus : section.fieldColor
-                    radius: section.radius
+                    color: jpegQualityInput.activeFocus ? ThemeColors.fieldColorFocus : ThemeColors.fieldColor
+                    radius: section.controlRadius
                     border.width: 1
-                    border.color: jpegQualityInput.activeFocus ? section.borderActive : (jpegQualityInput.hovered ? Qt.alpha(section.accent, 0.55) : section.borderColor)
-                    Behavior on color { ColorAnimation { duration: 160 } }
+                    border.color: jpegQualityInput.activeFocus ? ThemeColors.borderActive
+                                : (jpegQualityInput.hovered ? ThemeColors.borderStrong : ThemeColors.border)
+                    Behavior on color { ColorAnimation { duration: 120 } }
                 }
             }
         }

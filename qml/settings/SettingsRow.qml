@@ -1,14 +1,11 @@
 import QtQuick
 import ".."
 
-// 左侧标签 + 右侧控件的单行布局；控件列从 fieldColumnX 对齐到右缘。
-// Extracted from SettingView.qml (was the inline SettingsRow component).
+// Single-row setting layout: restrained left label + control aligned at fieldColumnX.
 Item {
     id: settingsRow
 
-    readonly property color foreground: ThemeColors.foreground
-    readonly property int fontSizeLarge: 17
-    readonly property real fieldColumnX: 120
+    readonly property real fieldColumnX: I18n.isChinese ? 88 : 114
 
     property string label: ""
     default property alias contentData: contentArea.data
@@ -19,17 +16,19 @@ Item {
         id: rowLabel
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
+        width: contentArea.anchors.leftMargin - 10
         text: settingsRow.label
-        color: settingsRow.foreground
-        font.pixelSize: settingsRow.fontSizeLarge
-        font.weight: Font.DemiBold
-        font.letterSpacing: 0.6
+        color: ThemeColors.mutedForeground
+        font.pixelSize: 12
+        font.weight: Font.Medium
+        font.letterSpacing: 0.3
+        elide: Text.ElideRight
     }
 
     Item {
         id: contentArea
         anchors.left: parent.left
-        anchors.leftMargin: Math.max(settingsRow.fieldColumnX, rowLabel.implicitWidth + 16)
+        anchors.leftMargin: Math.max(settingsRow.fieldColumnX, Math.min(rowLabel.implicitWidth + 14, 132))
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         height: childrenRect.height

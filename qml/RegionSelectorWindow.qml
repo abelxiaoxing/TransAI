@@ -106,10 +106,10 @@ Window {
             anchors.topMargin: selection.y + selection.height + 6 < parent.height
                 ? selection.y + selection.height + 6
                 : selection.y - height - 6
-            radius: 4
-            color: Qt.alpha(ThemeColors.panelColorAlt, 0.95)
+            radius: 6
+            color: Qt.alpha(ThemeColors.surfaceElevated, 0.94)
             border.width: 1
-            border.color: ThemeColors.borderActive
+            border.color: ThemeColors.borderStrong
             width: sizeText.implicitWidth + 14
             height: sizeText.implicitHeight + 8
 
@@ -119,6 +119,7 @@ Window {
                 text: Math.round(selection.width) + " × " + Math.round(selection.height)
                 color: ThemeColors.foreground
                 font.pixelSize: 12
+                font.weight: Font.Medium
             }
         }
 
@@ -128,18 +129,19 @@ Window {
             anchors.top: parent.top
             anchors.topMargin: 40
             radius: 8
-            color: Qt.alpha(ThemeColors.panelColorAlt, 0.95)
+            color: Qt.alpha(ThemeColors.surfaceElevated, 0.94)
             border.width: 1
-            border.color: ThemeColors.border
-            width: hintText.implicitWidth + 28
-            height: hintText.implicitHeight + 14
+            border.color: ThemeColors.borderStrong
+            width: hintText.implicitWidth + 24
+            height: hintText.implicitHeight + 12
 
             Text {
                 id: hintText
                 anchors.centerIn: parent
                 text: I18n.t("Drag to select a region · Esc or right-click to cancel")
                 color: ThemeColors.foreground
-                font.pixelSize: 14
+                font.pixelSize: 13
+                font.weight: Font.Medium
             }
         }
 

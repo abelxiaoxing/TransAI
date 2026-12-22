@@ -17,6 +17,7 @@ QtObject {
     // zh-CN table. Missing entries fall back to the English source text.
     readonly property var _zhTable: ({
         // Generic
+        "Back": "返回",
         "Settings": "设置",
         "Saved ✓": "已保存 ✓",
         "LOCAL": "本地",
@@ -94,7 +95,13 @@ QtObject {
         "Translated": "翻译结果",
         "Translate (Ctrl+Enter)": "翻译 (Ctrl+Enter)",
         "Translate ⌘Enter": "翻译 ⌘Enter",
+        "Type or paste text to translate...": "输入或粘贴要翻译的内容…",
+        "Expand source": "展开原文",
+        "Collapse source": "收起原文",
+        "Translation will appear here": "译文将显示在这里",
+        "You can type or paste text above to translate.": "可以直接在上方输入或粘贴文本进行翻译。",
         "Copy": "复制",
+        "Copied": "已复制",
         "Copied ✓": "已复制 ✓",
         "Stop": "停止",
         "Auto": "自动",

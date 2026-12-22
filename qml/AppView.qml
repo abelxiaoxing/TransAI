@@ -4,7 +4,8 @@ import TransAI
 import "."
 
 Item {
-    id:root
+    id: root
+
     property alias inputText: inputArea.text
     property bool inputHasFocus: inputArea.textedit.activeFocus
     property bool resultHasFocus: result.textedit.activeFocus
@@ -18,17 +19,17 @@ Item {
     // A QImage nested in a JS object is released by QML after the handler.
     property var preview: null
     readonly property string screenshotPreviewUrl: preview ? screenshotPreview.publish(preview).toString() : ""
-    // Pending streamed text for the throttled result-panel refresh. A TextEdit
-    // relayout (plus scroll-to-bottom) per SSE chunk is measurably wasteful on
-    // long answers, so chunks are coalesced into ~20 updates/second.
+    // Pending streamed text for the throttled result-panel refresh.
     property string pendingResultText: ""
-    // Key of the request whose answer was served from the history store
-    // (see reuseCachedTranslation). Non-empty ⇒ the result panel shows a
-    // cached translation and no request is in flight; pressing Translate
-    // again on the same request forces a real translation.
+    // Key of the request whose answer was served from the history store.
     property string cacheHitKey: ""
+    // Manual collapse toggle for multi-line source passages (>2 lines).
+    property bool inputCollapsed: false
 
     readonly property bool statusBusy: phase === AppView.Recognizing || phase === AppView.Translating
+    readonly property bool isErrorPhase: phase === AppView.Failed || phase === AppView.NoSelection
+    readonly property bool canCollapseInput: preview === null && inputArea.lineCount > 2
+    readonly property bool showStatusFoot: phase !== AppView.Ready && !isErrorPhase
     readonly property string statusText: {
         switch (phase) {
         case AppView.NoSelection: return I18n.t("Selection unavailable")
@@ -41,32 +42,32 @@ Item {
         }
         return I18n.t("Ready")
     }
-    signal settingClicked;
-    // 显式关闭请求（✕ 按钮）；main.qml 收到后播放隐藏动画。Wayland 等平台
-    // 无法感知“点击窗口外”，必须提供一个明确的鼠标关闭入口。
-    signal closeRequested();
+    readonly property color statusDotColor: {
+        switch (phase) {
+        case AppView.Recognizing:
+        case AppView.Translating: return ThemeColors.accent
+        case AppView.Cached: return ThemeColors.success
+        case AppView.Incomplete: return ThemeColors.warningText
+        case AppView.Stopped: return ThemeColors.mutedForeground
+        case AppView.Failed:
+        case AppView.NoSelection: return ThemeColors.error
+        }
+        return ThemeColors.subtleForeground
+    }
 
-    // 主题颜色（统一来自 ThemeColors 单例）
-    readonly property color accent: ThemeColors.accent
-    readonly property color accentHover: ThemeColors.accentHover
-    readonly property color border: ThemeColors.border
-    readonly property color borderActive: ThemeColors.borderActive
-    readonly property color panelColor: ThemeColors.panelColor
-    readonly property color panelColorAlt: ThemeColors.panelColorAlt
-    readonly property color error: ThemeColors.error
-    readonly property color borderIdle: ThemeColors.borderIdle
-    readonly property color accentForeground: ThemeColors.accentForeground
-    readonly property color accentForegroundDisabled: ThemeColors.accentForegroundDisabled
-    readonly property color infoBg: ThemeColors.infoBg
-    readonly property color warningBg: ThemeColors.warningBg
-    readonly property color infoText: ThemeColors.infoText
-    readonly property color mutedForeground: ThemeColors.mutedForeground
-    readonly property color warningText: ThemeColors.warningText
-    readonly property int fontSizeSmall: 12
-    readonly property int fontSizeNormal: 16
-    readonly property int fontSizeLarge: 18
-    readonly property real radius: 8
+    signal settingClicked()
     signal cancelPendingSelection()
+    signal dragStarted(real globalX, real globalY)
+    signal dragMoved(real globalX, real globalY)
+    signal dragEnded()
+    signal dragCanceled()
+
+    property real cornerRadius: 0
+
+    // Window-chrome reservation for the shared pin (top-left) and close (top-right)
+    // buttons hosted by main.qml.
+    readonly property int topBarHeight: 38
+    readonly property int chromeInset: 40
 
     Shortcut {
         sequences: ["Ctrl+Return", "Meta+Return", "Ctrl+Enter", "Meta+Enter"]
@@ -89,6 +90,7 @@ Item {
     }
 
     function translateSelection(text) {
+        inputCollapsed = false
         inputArea.text = text
         translateText(text)
     }
@@ -108,16 +110,10 @@ Item {
                                      setting.apiServer, setting.apiKey, setting.model)
     }
 
-    // One identical request = same source text and target language (whitespace
-    // around the source is ignored). The history entry is never rewritten by a
-    // cache hit, so the newest saved answer to that sentence stays served.
     function translationCacheKey(sourceText, targetLanguage) {
         return targetLanguage + "\n" + sourceText.trim()
     }
 
-    // Serves an identical earlier translation from the history store instead of
-    // hitting the provider again. Returns true when the result panel was
-    // filled. The cache *is* the history list (nothing extra is stored).
     function reuseCachedTranslation(request) {
         const cached = translationHistory.findCachedResult(request.source, request.language)
         if (cached === "") return false
@@ -139,11 +135,8 @@ Item {
         ocrEngine.recognize(image)
     }
 
-    // Screenshot translation entry point. The image comes from
-    // ScreenshotCaptureService; routing is resolved by
-    // setting.resolveScreenshotRoute(), probing vision first in auto mode and
-    // falling back to local OCR when the endpoint rejects image input.
     function startScreenshotTranslation(image) {
+        inputCollapsed = false
         const target = effectiveScreenshotTargetLang()
         const route = setting.resolveScreenshotRoute(ocrEngine.available)
         if (route === "ocr") {
@@ -170,8 +163,6 @@ Item {
                                      setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
     }
 
-    // Capture failed before any request could be sent (portal unavailable,
-    // platform unsupported, ...). Distinct from a translation failure.
     function showScreenshotError(message) {
         preview = null
         showError(message, AppView.Failed)
@@ -182,15 +173,10 @@ Item {
         showError(message, AppView.NoSelection)
     }
 
-    // True when the text contains CJK ideographs / Japanese kana / Korean
-    // hangul — the heuristic behind the "Auto" target-language direction.
     function containsCjk(text) {
         return /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/.test(text)
     }
 
-    // Resolves the effective target language for text translation. With the
-    // "Auto" selector entry (index 0), the direction follows the source
-    // script: CJK input → English, everything else → 简体中文.
     function effectiveTargetLang(sourceText) {
         if (langSelector.currentIndex !== 0) {
             return langSelector.currentText
@@ -198,8 +184,6 @@ Item {
         return containsCjk(sourceText) ? "English" : "简体中文"
     }
 
-    // Auto direction for screenshots: the source text is not known up front,
-    // so follow the UI language (Chinese UI → 简体中文, otherwise English).
     function effectiveScreenshotTargetLang() {
         if (langSelector.currentIndex !== 0) {
             return langSelector.currentText
@@ -207,10 +191,6 @@ Item {
         return I18n.isChinese ? "简体中文" : "English"
     }
 
-    // Localizes the fixed, app-generated error strings while leaving dynamic
-    // server payloads untouched. Composite "<guidance>\n\n<raw api error>"
-    // messages (e.g. the vision-unsupported hint) translate only the head
-    // when it has a table entry; the raw tail is kept for troubleshooting.
     function localizeError(message) {
         const sep = message.indexOf("\n\n")
         if (sep > 0) {
@@ -223,8 +203,6 @@ Item {
         return I18n.t(message)
     }
 
-    // Invalidate the owner *before* aborting: abort() delivers Stopped
-    // synchronously. The clients also disconnect and discard old replies.
     function cancelSession() {
         activeRequest = null
         cancelPendingSelection()
@@ -287,9 +265,9 @@ Item {
                                     request.source, text, request.language)
     }
 
-    // Restores a history entry into the panels.
     function restoreHistoryEntry(entry) {
         cancelSession()
+        inputCollapsed = false
         inputArea.text = entry.source || ""
         preview = null
         result.text = entry.result
@@ -299,7 +277,12 @@ Item {
         historyPopup.close()
     }
 
-    // Throttled result-panel refresh (see pendingResultText).
+    onCanCollapseInputChanged: {
+        if (!canCollapseInput) {
+            inputCollapsed = false
+        }
+    }
+
     Timer {
         id: resultFlushTimer
         interval: 50
@@ -311,7 +294,6 @@ Item {
         }
     }
 
-    // A late OCR completion is dropped by the backend on cancel.
     Timer {
         id: ocrWatchdogTimer
         interval: 20000
@@ -323,508 +305,656 @@ Item {
     }
 
     AppBackground {
-        // Defaults match the previous hand-rolled layout.
+        cornerRadius: root.cornerRadius
     }
 
-    Item{
-        z:2
-        id:header
+    // -----------------------------------------------------------------------
+    // Unified 38px frameless top bar (Surface 1)
+    // Left: [pin slot] | [target language]   Right: [history] [settings] [close slot]
+    // -----------------------------------------------------------------------
+    Rectangle {
+        id: header
+        z: 4
         anchors.top: parent.top
         anchors.left: parent.left
-        anchors.right:parent.right
-        anchors.margins: 15
-        opacity: 1
-        height:26
+        anchors.right: parent.right
+        height: root.topBarHeight
+        topLeftRadius: root.cornerRadius
+        topRightRadius: root.cornerRadius
+        color: ThemeColors.panelColor
 
-        Text {
-            id: titleText
-            text: I18n.t("Quick Translate")
-            color: root.accent
+        // Blank area of the top bar initiates window dragging (native or fallback).
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            onPressed: function(mouse) {
+                const g = mapToGlobal(mouse.x, mouse.y)
+                root.dragStarted(g.x, g.y)
+            }
+            onPositionChanged: function(mouse) {
+                if (!pressed) return
+                const g = mapToGlobal(mouse.x, mouse.y)
+                root.dragMoved(g.x, g.y)
+            }
+            onReleased: root.dragEnded()
+            onCanceled: root.dragCanceled()
+        }
+
+        // Subtle divider separating window-level pin button from language picker.
+        Rectangle {
             anchors.left: parent.left
-            // 让位给窗口级置顶按钮（main.qml 的左上角 chrome）
-            anchors.leftMargin: 32
+            anchors.leftMargin: root.chromeInset
             anchors.verticalCenter: parent.verticalCenter
-            font.pixelSize: root.fontSizeLarge + 2
-            font.weight: Font.DemiBold
-            opacity: 0.85
+            width: 1
+            height: 14
+            color: ThemeColors.border
         }
 
-        Rectangle {
+        ThemedComboBox {
+            id: langSelector
+            compact: true
             anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: -10
-            height: 1
-            color: Qt.alpha(root.infoText, 0.12)
-        }
+            anchors.leftMargin: root.chromeInset + 8
+            anchors.verticalCenter: parent.verticalCenter
+            model: [I18n.t("Auto"), "简体中文", "繁体中文", "English", "Japanese", "German", "Korean", "Español", "français"]
 
-
-        IconButton{
-            id:settingBtn
-            z:1
-            width: 26
-            height:26
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.rightMargin: 58
-            normalUrl:"qrc:///res/setting1.png"
-            hoveredUrl:"qrc:///res/setting1.png"
-            pressedUrl:"qrc:///res/setting2.png"
-            accessibleName: I18n.t("Settings")
-            onClicked: {
-                settingClicked();
-            }
-        }
-
-        Text {
-            id: closeButton
-            z: 1
-            width: 26
-            height: 26
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.rightMargin: 16
-            text: "✕"
-            color: closeArea.containsMouse ? root.accentHover : root.mutedForeground
-            font.pixelSize: root.fontSizeNormal
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            Accessible.role: Accessible.Button
-            Accessible.name: I18n.t("Close")
-            Accessible.onPressAction: root.closeRequested()
-            MouseArea {
-                id: closeArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.closeRequested()
-            }
-        }
-
-        // History button: opens the recent-translations popup. Styled like
-        // the ✕ close button (muted → accent on hover).
-        Text {
-            id: historyButton
-            z: 1
-            height: 26
-            anchors.right: settingBtn.left
-            anchors.bottom: parent.bottom
-            anchors.rightMargin: 12
-            verticalAlignment: Text.AlignVCenter
-            text: I18n.t("History")
-            color: historyArea.containsMouse ? root.accentHover : root.mutedForeground
-            font.pixelSize: root.fontSizeSmall
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.Button
-            Accessible.name: I18n.t("Translation history")
-            Accessible.onPressAction: historyPopup.open()
-            MouseArea {
-                id: historyArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: historyPopup.open()
-            }
-        }
-
-        Rectangle {
-            id: statusPill
-            anchors.top: parent.top
-            // 右上角依次是 ✕ 关闭、设置和历史按钮，pill 让位到历史按钮左侧，
-            // 避免与 closeButton 交叠（曾出现 ✕ 直接压在状态文字上）
-            anchors.right: historyButton.left
-            anchors.rightMargin: 8
-            height: 18
-            radius: 9
-            color: root.statusBusy ? root.warningBg : root.infoBg
-            border.width: 1
-            border.color: root.statusBusy ? root.warningText : root.infoText
-            opacity: 1
-            Behavior on color {
-                ColorAnimation {
-                    duration: 80
+            Component.onCompleted: {
+                if (setting.targetLanguage === "__auto__") {
+                    currentIndex = 0
+                    return
                 }
-            }
-            Behavior on border.color {
-                ColorAnimation {
-                    duration: 80
-                }
-            }
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: 80
+                const idx = model.indexOf(setting.targetLanguage)
+                if (idx > 0) {
+                    currentIndex = idx
                 }
             }
 
-            Text {
-                id: statusTextItem
-                anchors.centerIn: parent
-                text: root.statusText
-                color: root.statusBusy ? root.warningText : root.infoText
-                font.pixelSize: root.fontSizeSmall
-                font.weight: Font.DemiBold
-                Behavior on color {
-                    ColorAnimation {
-                        duration: 80
+            onActivated: {
+                setting.targetLanguage = currentIndex === 0 ? "__auto__" : currentText
+                setting.updateConfig()
+            }
+        }
+
+        Row {
+            id: headerActions
+            anchors.right: parent.right
+            anchors.rightMargin: root.chromeInset
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+
+            ToolIconButton {
+                id: historyButton
+                iconName: "history"
+                text: I18n.t("History")
+                tooltipText: I18n.t("Translation history")
+                active: historyPopup.opened
+                onClicked: {
+                    if (historyPopup.opened) {
+                        historyPopup.close()
+                    } else if (Date.now() - historyPopup.closedAt > 250) {
+                        historyPopup.open()
                     }
                 }
             }
 
-            implicitWidth: statusTextItem.implicitWidth + 16
-            implicitHeight: 18
+            ToolIconButton {
+                id: settingBtn
+                iconName: "settings"
+                text: I18n.t("Settings")
+                tooltipText: I18n.t("Settings")
+                onClicked: root.settingClicked()
+            }
         }
 
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: ThemeColors.border
+        }
     }
 
-    // Recent translations (newest first). Selecting an entry restores its
-    // source/result into the panels; the popup itself only reports the pick.
     MainHistoryPopup {
         id: historyPopup
         z: 10
         onEntryActivated: function(entry) { root.restoreHistoryEntry(entry) }
     }
 
-    Item{
-        z:2
-        id:inputItem
-        anchors.margins: 10
+    // -----------------------------------------------------------------------
+    // Adaptive source input strip (Surface 1)
+    // Shrinks to ~42px for single words/phrases and caps at ~28% height for
+    // passages so the translation owns the viewport.
+    // -----------------------------------------------------------------------
+    Rectangle {
+        id: inputItem
+        z: 2
         anchors.top: header.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        clip:true
-        opacity: 1
-        Rectangle {
-            id: inputPanelBg
-            radius: root.radius
-            color: root.panelColor
-            border.width : 1
-            border.color: root.inputHasFocus ? root.borderActive : root.borderIdle
-            Behavior on border.color {
-                ColorAnimation {
-                    duration: 80
-                    easing.type: Easing.OutQuad
-                }
-            }
-            anchors.fill: parent
-        }
-        Rectangle {
-            anchors.fill: parent
-            radius: root.radius
-            color: "transparent"
-            border.width: 1
-            border.color: root.accent
-            opacity: root.inputHasFocus ? 0.35 : 0
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: 80
-                }
+        clip: true
+        color: ThemeColors.panelColor
+
+        readonly property real expandedTextHeight: Math.max(
+            42,
+            Math.min(Math.ceil(inputArea.contentImplicitHeight) + 2,
+                     Math.min(116, Math.max(56, Math.round(root.height * 0.28))))
+        )
+        readonly property real imagePreviewHeight: Math.min(88, Math.max(64, Math.round(root.height * 0.22)))
+
+        height: root.preview !== null
+            ? imagePreviewHeight
+            : (root.inputCollapsed ? 38 : expandedTextHeight)
+
+        Behavior on height {
+            NumberAnimation {
+                duration: 120
+                easing.type: Easing.OutCubic
             }
         }
-        GTextEdit{
-            id:inputArea
-            anchors.fill: parent
-            autoScroll:false
-            textedit.focus : true
-            // Hidden, not cleared, while the screenshot is shown: the draft the
-            // user typed before the screenshot stays intact and comes back when
-            // the preview is dismissed.
-            visible: root.screenshotPreviewUrl === ""
+
+        // Subtle left accent bar while actively editing source text.
+        Rectangle {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 2
+            color: ThemeColors.accent
+            opacity: root.inputHasFocus && root.preview === null ? 0.75 : 0
+            Behavior on opacity { NumberAnimation { duration: 120 } }
         }
-        // The source of a vision translation, shown where the text would be.
+
+        GTextEdit {
+            id: inputArea
+            anchors.fill: parent
+            autoScroll: false
+            textedit.focus: true
+            fontPixelSize: 13
+            horizontalPadding: 16
+            verticalPadding: 11
+            rightExtraPadding: root.canCollapseInput ? 56 : 30
+            textColor: root.inputHasFocus ? ThemeColors.secondaryForeground : ThemeColors.mutedForeground
+            placeholderText: I18n.t("Type or paste text to translate...")
+            visible: root.screenshotPreviewUrl === "" && !root.inputCollapsed
+        }
+
+        // Collapsed single-line preview for long source passages.
+        Item {
+            id: collapsedSourceRow
+            anchors.fill: parent
+            visible: root.screenshotPreviewUrl === "" && root.inputCollapsed
+
+            Text {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 16
+                anchors.rightMargin: 72
+                anchors.verticalCenter: parent.verticalCenter
+                text: inputArea.text.replace(/\s+/g, " ").trim()
+                color: ThemeColors.mutedForeground
+                font.pixelSize: 13
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root.inputCollapsed = false
+                    inputArea.textedit.forceActiveFocus()
+                }
+            }
+        }
+
+        // Vision-session screenshot preview (center stays unobstructed).
         Image {
             id: screenshotPreviewImage
             visible: root.screenshotPreviewUrl !== ""
             z: 1
             anchors.fill: parent
-            anchors.margins: 6
+            anchors.leftMargin: 16
+            anchors.rightMargin: 48
+            anchors.topMargin: 8
+            anchors.bottomMargin: 8
             source: root.screenshotPreviewUrl
             fillMode: Image.PreserveAspectFit
             asynchronous: true
             cache: false
             Accessible.role: Accessible.Graphic
             Accessible.name: I18n.t("Screenshot image")
+
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    // Back to text editing (the screenshot stays in the result
-                    // panel below as the translated content).
-                    root.preview = null
-                }
+                onClicked: root.preview = null
             }
         }
-        // Names the image shown above; explains why there is no text in the
-        // input panel ("one click on it brings the draft back").
+
         Rectangle {
             id: imageOnlyBadge
             visible: root.preview !== null
-            z: 1
+            z: 2
             anchors.bottom: parent.bottom
-            anchors.right: parent.right
-            anchors.margins: 8
-            height: imageOnlyBadgeLabel.implicitHeight + 6
-            width: imageOnlyBadgeLabel.implicitWidth + 16
-            radius: height / 2
-            color: Qt.alpha(root.accent, 0.16)
+            anchors.left: parent.left
+            anchors.leftMargin: 14
+            anchors.bottomMargin: 6
+            height: 20
+            width: imageBadgeRow.implicitWidth + 12
+            radius: 10
+            color: Qt.alpha(ThemeColors.surfaceElevated, 0.90)
             border.width: 1
-            border.color: Qt.alpha(root.accent, 0.35)
-            Text {
-                id: imageOnlyBadgeLabel
+            border.color: ThemeColors.borderStrong
+
+            Row {
+                id: imageBadgeRow
                 anchors.centerIn: parent
-                text: I18n.t("Screenshot image")
-                color: root.accent
-                font.pixelSize: root.fontSizeSmall
-                Accessible.role: Accessible.StaticText
-                Accessible.name: imageOnlyBadgeLabel.text
-            }
-        }
-        // Height follows the window so the layout stays usable after resizing;
-        // the Behavior keeps the (formerly animated) intro transition subtle.
-        Behavior on height {
-            NumberAnimation {
-                duration: 80
-            }
-        }
-        height: root.height / 3
-    }
+                spacing: 4
 
-    // 置顶按钮已上移到 main.qml 的窗口级 chrome（翻译页与设置页共用，恒定
-    // 停在窗口左上角），这里不再维护页面内的副本。
-    Text{
-        id:indictor
-        text: I18n.t("Translated")
-        anchors.left: inputItem.left
-        anchors.top:inputItem.bottom
-        opacity: 1
-        font.bold: true
-        color:root.accent
-        anchors.topMargin: 28
-        font.pixelSize: root.fontSizeNormal
-        font.weight: Font.DemiBold
-        z:2
-    }
+                VectorIcon {
+                    width: 11
+                    height: 11
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "image"
+                    color: ThemeColors.accent
+                }
 
-    // Copies the whole result text without requiring a selection. Shows a
-    // brief "Copied ✓" confirmation (same feedback pattern as "Saved ✓").
-    Text {
-        id: copyButton
-        z: 2
-        visible: result.text.length > 0
-        anchors.right: inputItem.right
-        anchors.rightMargin: 10
-        anchors.verticalCenter: indictor.verticalCenter
-        text: copyFeedbackTimer.running ? I18n.t("Copied ✓") : I18n.t("Copy")
-        color: copyFeedbackTimer.running ? root.accent
-                                         : (copyArea.containsMouse ? root.accentHover : root.mutedForeground)
-        font.pixelSize: root.fontSizeSmall
-        font.weight: Font.DemiBold
-        Accessible.role: Accessible.Button
-        Accessible.name: I18n.t("Copy result")
-        Accessible.onPressAction: {
-            clipboard.setText(result.text)
-            copyFeedbackTimer.restart()
-        }
-        MouseArea {
-            id: copyArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                clipboard.setText(result.text)
-                copyFeedbackTimer.restart()
-            }
-        }
-        Timer {
-            id: copyFeedbackTimer
-            interval: 1500
-        }
-    }
-
-    Text {
-        id: incompleteNotice
-        anchors.top: indictor.bottom
-        anchors.left: inputItem.left
-        anchors.right: inputItem.right
-        anchors.topMargin: 6
-        visible: root.phase === AppView.Incomplete
-        text: visible ? root.localizeError(root.lastRawError) : ""
-        color: root.warningText
-        wrapMode: Text.Wrap
-        font.pixelSize: root.fontSizeSmall
-    }
-
-    Item{
-        id:resultPanel
-        z:2
-        anchors.left: inputItem.left
-        anchors.right: inputItem.right
-        anchors.top: incompleteNotice.visible ? incompleteNotice.bottom : indictor.bottom
-        anchors.topMargin: 8
-        anchors.bottom: langSelector.top
-        anchors.bottomMargin: 10
-        opacity: 1
-        clip:true
-        Rectangle {
-            id: resultPanelBg
-            anchors.fill: parent
-            radius: root.radius
-            color: root.panelColorAlt
-            border.width: 1
-            border.color: root.resultHasFocus ? root.borderActive : root.border
-            Behavior on border.color {
-                ColorAnimation {
-                    duration: 80
-                    easing.type: Easing.OutQuad
+                Text {
+                    id: imageOnlyBadgeLabel
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: I18n.t("Screenshot image")
+                    color: ThemeColors.secondaryForeground
+                    font.pixelSize: 11
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: imageOnlyBadgeLabel.text
                 }
             }
         }
-        Rectangle {
-            anchors.fill: parent
-            radius: root.radius
-            color: "transparent"
-            border.width: 1
-            border.color: root.accent
-            opacity: root.resultHasFocus ? 0.35 : 0
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: 80
+
+        // Compact inline actions pinned to the right edge of the source strip.
+        Row {
+            z: 3
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.top: parent.top
+            anchors.topMargin: root.preview !== null || inputItem.height <= 48
+                ? Math.round((parent.height - height) / 2)
+                : 8
+            spacing: 2
+
+            ToolIconButton {
+                id: collapseBtn
+                visible: root.canCollapseInput
+                width: 26
+                height: 26
+                iconSize: 13
+                iconName: root.inputCollapsed ? "chevron-down" : "chevron-up"
+                tooltipText: root.inputCollapsed ? I18n.t("Expand source") : I18n.t("Collapse source")
+                onClicked: root.inputCollapsed = !root.inputCollapsed
+            }
+
+            ToolIconButton {
+                id: transBtn
+                visible: !root.statusBusy
+                enabled: root.preview !== null || inputArea.text.length > 0
+                width: 26
+                height: 26
+                iconSize: 14
+                iconName: "send"
+                iconColor: enabled ? ThemeColors.accent : ThemeColors.subtleForeground
+                hoverColor: ThemeColors.accentHover
+                hoverBg: ThemeColors.accentSoft
+                text: Qt.platform.os === "macos" ? I18n.t("Translate ⌘Enter") : I18n.t("Translate (Ctrl+Enter)")
+                tooltipText: text
+                onClicked: root.startTrans()
+            }
+
+            ToolIconButton {
+                id: stopBtn
+                visible: root.statusBusy
+                width: 26
+                height: 26
+                iconSize: 13
+                iconName: "stop"
+                iconColor: ThemeColors.error
+                hoverColor: ThemeColors.error
+                dangerHover: true
+                activeBg: ThemeColors.errorBg
+                text: I18n.t("Stop")
+                tooltipText: I18n.t("Stop")
+                onClicked: {
+                    root.flushResultText()
+                    root.cancelSession()
+                    root.phase = AppView.Stopped
                 }
             }
-        }
-        GTextEdit{
-            id:result
-            anchors.fill: parent
-            anchors.margins: 1
-            autoScroll:true
-            readOnly:true
         }
     }
 
-    Button{
-        id:transBtn
-        z:2
-        anchors.bottom: parent.bottom
-        anchors.right:parent.right
-        anchors.margins:10
-        opacity: 1
-        text: Qt.platform.os === "macos" ? I18n.t("Translate ⌘Enter") : I18n.t("Translate (Ctrl+Enter)")
-        font.capitalization: Font.MixedCase
-        enabled: root.preview !== null || inputArea.text.length > 0
-        visible: !root.statusBusy
-        onClicked: {
-            root.startTrans()
-        }
-        height:50
-        background: Rectangle {
-            color: transBtn.enabled
-                ? (transBtn.pressed ? Qt.darker(root.accent, 1.35) : (transBtn.hovered ? root.accentHover : root.accent))
-                : Qt.alpha(root.accent, 0.35)
-            radius: root.radius
-            border.width: 1
-            border.color: root.borderActive
-            Behavior on color {
-                ColorAnimation {
-                    duration: 80
-                    easing.type: Easing.OutQuad
-                }
-            }
-        }
-        contentItem: Text {
-            text: transBtn.text
-            color: transBtn.enabled ? root.accentForeground : root.accentForegroundDisabled
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            font.pixelSize: root.fontSizeNormal
-            font.weight: Font.Medium
-        }
-    }
-    BusyIndicator {
-        anchors.verticalCenter: stopBtn.verticalCenter
-        anchors.right:stopBtn.left
-        anchors.rightMargin: 10
-        running: root.statusBusy
-        visible:root.statusBusy
-        width:transBtn.height - 10
-        height:width
-    }
-    Button{
-        id:stopBtn
-        visible: root.statusBusy
-        z:2
-        anchors.bottom: parent.bottom
-        anchors.right:parent.right
-        anchors.margins:10
-        text:I18n.t("Stop")
-        onClicked: {
-            root.flushResultText()
-            root.cancelSession()
-            root.phase = AppView.Stopped
-        }
-        height:50
-        background: Rectangle {
-            id: stopBtnBg
-            color: root.error
-            radius: root.radius
-            border.width: 1
-            border.color: Qt.darker(root.error, 1.2)
-            Behavior on color {
-                ColorAnimation {
-                    duration: 80
-                    easing.type: Easing.OutQuad
-                }
-            }
-            Behavior on border.color {
-                ColorAnimation {
-                    duration: 80
-                    easing.type: Easing.OutQuad
-                }
-            }
-        }
-        contentItem: Text {
-            text: stopBtn.text
-            color: "white"
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            font.pixelSize: root.fontSizeNormal
-        }
-    }
-
-    ThemedComboBox {
-        id: langSelector
-        z: 2
-        anchors.bottom: parent.bottom
+    // -----------------------------------------------------------------------
+    // Hairline separator + animated streaming progress shimmer
+    // -----------------------------------------------------------------------
+    Item {
+        id: divider
+        z: 3
+        anchors.top: inputItem.bottom
         anchors.left: parent.left
-        anchors.margins: 10
-        // The first entry is the localized "Auto" (direction follows the
-        // source script / UI language); the rest are native language names,
-        // deliberately not localized.
-        model: [I18n.t("Auto"), "简体中文", "繁体中文", "English", "Japanese", "German", "Korean", "Español", "français"]
-        // Restore the persisted target language. "Auto" is stored as the
-        // never-localized sentinel "__auto__" so a UI-language switch keeps
-        // the selection; an empty/unknown stored value falls back to it.
-        Component.onCompleted: {
-            if (setting.targetLanguage === "__auto__") {
-                currentIndex = 0
-                return
-            }
-            const idx = model.indexOf(setting.targetLanguage)
-            if (idx > 0) {
-                currentIndex = idx
+        anchors.right: parent.right
+        height: 1
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.inputHasFocus && root.preview === null
+                ? Qt.alpha(ThemeColors.accent, 0.35)
+                : ThemeColors.border
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
+
+        Item {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: 2
+            clip: true
+            visible: root.statusBusy
+
+            Rectangle {
+                id: shimmerBar
+                width: Math.max(72, parent.width * 0.36)
+                height: parent.height
+                radius: 1
+                x: -width
+
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.5; color: ThemeColors.accent }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+
+                SequentialAnimation on x {
+                    running: root.statusBusy
+                    loops: Animation.Infinite
+                    NumberAnimation {
+                        from: -shimmerBar.width
+                        to: divider.width
+                        duration: 1150
+                        easing.type: Easing.InOutQuad
+                    }
+                }
             }
         }
-        // onActivated only fires for user picks, so restoring above does not
-        // trigger a redundant config write.
-        onActivated: {
-            setting.targetLanguage = currentIndex === 0 ? "__auto__" : currentText
-            setting.updateConfig()
+    }
+
+    // -----------------------------------------------------------------------
+    // Result stage (Surface 0 — owns 75%+ of the window)
+    // Frameless reading surface with generous typography & zero clutter.
+    // -----------------------------------------------------------------------
+    Item {
+        id: resultPanel
+        z: 2
+        anchors.top: divider.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: footerBar.top
+        clip: true
+
+        // Incomplete-response warning strip (only when truncated / filtered).
+        Rectangle {
+            id: incompleteBanner
+            visible: root.phase === AppView.Incomplete
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            anchors.topMargin: 10
+            height: visible ? incompleteNotice.implicitHeight + 14 : 0
+            radius: 8
+            color: ThemeColors.warningBg
+            border.width: 1
+            border.color: ThemeColors.warningBorder
+
+            Text {
+                id: incompleteNotice
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                text: incompleteBanner.visible ? root.localizeError(root.lastRawError) : ""
+                color: ThemeColors.warningText
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                lineHeight: 1.35
+            }
+        }
+
+        // Primary translation canvas.
+        GTextEdit {
+            id: result
+            visible: !root.isErrorPhase
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: incompleteBanner.visible ? incompleteBanner.bottom : parent.top
+            anchors.topMargin: incompleteBanner.visible ? 4 : 0
+            anchors.bottom: parent.bottom
+            autoScroll: true
+            readOnly: true
+            fontPixelSize: 15
+            horizontalPadding: 16
+            verticalPadding: 14
+            textColor: ThemeColors.foreground
+        }
+
+        // Quiet empty-state cue when opened manually before any translation.
+        Text {
+            visible: !root.isErrorPhase && !root.statusBusy && result.text.length === 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            anchors.topMargin: 16
+            text: I18n.t("Translation will appear here")
+            color: ThemeColors.subtleForeground
+            font.pixelSize: 14
+            wrapMode: Text.WordWrap
+        }
+
+        // Single-place error / selection-unavailable notice (no duplicate status pill).
+        Rectangle {
+            id: errorNoticeCard
+            visible: root.isErrorPhase
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: 14
+            height: Math.max(0, Math.min(parent.height - 28, errorColumn.implicitHeight + 28))
+            radius: 10
+            color: root.phase === AppView.NoSelection ? ThemeColors.panelColor : ThemeColors.errorBg
+            border.width: 1
+            border.color: root.phase === AppView.NoSelection ? ThemeColors.border : ThemeColors.errorBorder
+
+            Flickable {
+                anchors.fill: parent
+                anchors.margins: 14
+                contentWidth: width
+                contentHeight: errorColumn.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: errorColumn
+                    width: parent.width
+                    spacing: 7
+
+                    Row {
+                        width: parent.width
+                        spacing: 7
+
+                        VectorIcon {
+                            width: 15
+                            height: 15
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "alert"
+                            color: root.phase === AppView.NoSelection ? ThemeColors.mutedForeground : ThemeColors.error
+                        }
+
+                        Text {
+                            width: parent.width - 22
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.phase === AppView.NoSelection
+                                ? I18n.t("Selection unavailable")
+                                : I18n.t("Error")
+                            color: root.phase === AppView.NoSelection ? ThemeColors.foreground : ThemeColors.error
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    TextEdit {
+                        id: errorMessageText
+                        width: parent.width
+                        padding: 0
+                        readOnly: true
+                        selectByMouse: true
+                        selectByKeyboard: true
+                        text: root.isErrorPhase ? root.localizeError(root.lastRawError) : ""
+                        color: ThemeColors.secondaryForeground
+                        selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
+                        selectedTextColor: ThemeColors.foreground
+                        font.pixelSize: 13
+                        wrapMode: TextEdit.Wrap
+                    }
+
+                    Text {
+                        visible: root.phase === AppView.NoSelection
+                        width: parent.width
+                        text: I18n.t("You can type or paste text above to translate.")
+                        color: ThemeColors.mutedForeground
+                        font.pixelSize: 12
+                        lineHeight: 1.4
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Whisper-quiet 32px footer (merges seamlessly into Surface 0)
+    // Left: on-demand status dot + label.  Right: quick copy action.
+    // -----------------------------------------------------------------------
+    Item {
+        id: footerBar
+        z: 2
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 32
+
+        Row {
+            id: statusIndicator
+            visible: root.showStatusFoot
+            anchors.left: parent.left
+            anchors.leftMargin: 16
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            Rectangle {
+                id: statusDot
+                width: 6
+                height: 6
+                radius: 3
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.statusDotColor
+
+                SequentialAnimation on opacity {
+                    running: root.statusBusy
+                    loops: Animation.Infinite
+                    onRunningChanged: if (!running) statusDot.opacity = 1.0
+                    NumberAnimation { to: 0.3; duration: 600; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
+                }
+            }
+
+            Text {
+                id: statusTextItem
+                anchors.verticalCenter: parent.verticalCenter
+                text: root.statusText
+                color: root.phase === AppView.Incomplete ? ThemeColors.warningText : ThemeColors.mutedForeground
+                font.pixelSize: 12
+                font.weight: Font.Medium
+            }
+        }
+
+        Rectangle {
+            id: copyButton
+            visible: result.text.length > 0 && root.phase !== AppView.NoSelection
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            height: 24
+            width: copyRow.implicitWidth + 14
+            radius: 6
+            color: copyFeedbackTimer.running
+                ? Qt.alpha(ThemeColors.success, 0.14)
+                : (copyArea.containsMouse ? ThemeColors.controlHover : "transparent")
+            Behavior on color { ColorAnimation { duration: 110 } }
+
+            Accessible.role: Accessible.Button
+            Accessible.name: I18n.t("Copy result")
+            Accessible.onPressAction: copyArea.clicked(null)
+
+            Row {
+                id: copyRow
+                anchors.centerIn: parent
+                spacing: 5
+
+                VectorIcon {
+                    width: 13
+                    height: 13
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: copyFeedbackTimer.running ? "check" : "copy"
+                    color: copyFeedbackTimer.running
+                        ? ThemeColors.success
+                        : (copyArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground)
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: copyFeedbackTimer.running ? I18n.t("Copied") : I18n.t("Copy")
+                    color: copyFeedbackTimer.running
+                        ? ThemeColors.success
+                        : (copyArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground)
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+            }
+
+            MouseArea {
+                id: copyArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    clipboard.setText(result.text)
+                    copyFeedbackTimer.restart()
+                }
+            }
+
+            Timer {
+                id: copyFeedbackTimer
+                interval: 1500
+            }
         }
     }
 
     TranslationService { id: translationService }
     VisionTranslationService { id: visionService }
 
-    // Only the current request's service is connected to the view. In
-    // particular a cache hit, a restored entry, and an error have no producer.
     Connections {
         id: stream
         readonly property var request: root.activeRequest
@@ -837,8 +967,6 @@ Item {
             root.finishSession(request, text)
         }
         function onTranslationFailed(error) {
-            // The service is already delivering its terminal signal. Detach,
-            // but do not re-enter it via abort() from its finished handler.
             if (request !== root.activeRequest) return
             if (request.kind === "vision" && visionService.lastFailureVisionUnsupported) {
                 setting.recordVisionCapability(request.provider, request.apiServer, request.model, false)
@@ -876,6 +1004,7 @@ Item {
                 root.showScreenshotError("No text recognized in the screenshot")
                 return
             }
+            inputCollapsed = false
             inputArea.text = trimmed
             root.submitText("ocr", trimmed, root.activeRequest.language, true)
         }
@@ -884,9 +1013,6 @@ Item {
         }
     }
 
-    // Errors are displayed through imperative assignments (bindings would be
-    // broken by streaming writes), so a live UI-language switch re-renders
-    // the currently shown error explicitly.
     Connections {
         target: I18n
         function onLanguageChanged() {

@@ -4,53 +4,88 @@ import QtQuick.Controls
 Flickable {
     id: flick
 
-    property bool autoScroll:false
+    property bool autoScroll: false
     property alias text: textedit.text
     property alias readOnly: textedit.readOnly
     property alias textedit: textedit
+    property alias wrapMode: textedit.wrapMode
 
-    // 主题颜色（统一来自 ThemeColors 单例）
-    readonly property color foreground: ThemeColors.foreground
-    readonly property color accentHover: ThemeColors.accentHover
-    readonly property color background: ThemeColors.background
-    readonly property int fontSizeNormal: 20
-    readonly property int spacing: 8
+    property int fontPixelSize: 15
+    property color textColor: ThemeColors.foreground
+    property int horizontalPadding: 16
+    property int verticalPadding: 12
+    property int rightExtraPadding: 0
+    property string placeholderText: ""
 
+    readonly property real contentImplicitHeight: textedit.implicitHeight
+    readonly property int lineCount: textedit.lineCount
 
     contentWidth: width
-    // Ensure the Flickable content area is at least as tall as the visible editor.
-    // Otherwise only the text's implicit height (usually the first line at the top)
-    // is clickable, and clicks in the empty lower part fall through to outer items.
+    // Keep the Flickable content area at least as tall as the viewport so clicks
+    // in empty lower space still focus the editor instead of falling through.
     contentHeight: Math.max(textedit.height, height)
     flickableDirection: Flickable.VerticalFlick
+    boundsBehavior: Flickable.StopAtBounds
     clip: true
+
     function scrollToBottom() {
-        if(flick.contentHeight - flick.height >= 0)
+        if (flick.contentHeight - flick.height >= 0) {
             flick.contentY = flick.contentHeight - flick.height
+        }
     }
-    ScrollBar.vertical:ScrollBar {
+
+    ScrollBar.vertical: ScrollBar {
         id: scrollbar
-        width:10
-        orientation: Qt.Vertical
-        // Guard against division by zero while content height is being measured.
-        size: flick.contentHeight > 0 ? Math.min(1, flick.height / flick.contentHeight) : 1
+        policy: flick.contentHeight > flick.height + 1 ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+        width: 8
+        padding: 2
+        background: Item {}
+        contentItem: Rectangle {
+            implicitWidth: 4
+            radius: 2
+            color: scrollbar.pressed || scrollbar.hovered
+                ? ThemeColors.scrollbarThumbHover
+                : ThemeColors.scrollbarThumb
+            opacity: scrollbar.active || scrollbar.hovered ? 1.0 : 0.45
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
     }
 
     onContentHeightChanged: {
-        if(autoScroll)
+        if (autoScroll) {
             flick.scrollToBottom()
+        }
     }
 
-    TextEdit{
+    Text {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: flick.horizontalPadding
+        anchors.rightMargin: flick.horizontalPadding + flick.rightExtraPadding
+        anchors.topMargin: flick.verticalPadding
+        visible: flick.placeholderText.length > 0 && textedit.text.length === 0
+        text: flick.placeholderText
+        color: ThemeColors.subtleForeground
+        font.pixelSize: flick.fontPixelSize
+        wrapMode: Text.WordWrap
+    }
+
+    TextEdit {
         id: textedit
-        padding: flick.spacing
-        wrapMode: TextEdit.WrapAnywhere
-        width:flick.width
+        leftPadding: flick.horizontalPadding
+        rightPadding: flick.horizontalPadding + flick.rightExtraPadding
+        topPadding: flick.verticalPadding
+        bottomPadding: flick.verticalPadding
+        wrapMode: TextEdit.Wrap
+        width: flick.width
         height: Math.max(implicitHeight, flick.height)
-        font.pixelSize: flick.fontSizeNormal
-        selectByKeyboard:true
-        color:flick.foreground
-        selectionColor: flick.accentHover
-        selectedTextColor: flick.background
+        font.pixelSize: flick.fontPixelSize
+        selectByMouse: true
+        selectByKeyboard: true
+        color: flick.textColor
+        selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
+        selectedTextColor: ThemeColors.foreground
     }
 }

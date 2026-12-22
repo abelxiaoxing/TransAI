@@ -1,19 +1,13 @@
 import QtQuick
 import ".."
 
-// Small status chip (colored dot + label) used in the settings header.
-// Extracted from SettingView.qml (was the inline StatusPill component).
+// Compact status chip (colored dot + label) used in the settings top bar.
 Rectangle {
     id: pill
 
-    readonly property color accent: ThemeColors.accent
-    readonly property color mutedForeground: ThemeColors.mutedForeground
-    readonly property int fontSizeLabel: 13
-
     property string label: ""
-    property color dotColor: accent
-    // 宽度留 5px 余量：Text implicitWidth 与可用宽度完全相等时会触发 elide
-    implicitWidth: pillText.implicitWidth + 32
+    property color dotColor: ThemeColors.accent
+    implicitWidth: pillText.implicitWidth + 26
     width: implicitWidth
     height: 22
     radius: 11
@@ -26,7 +20,7 @@ Rectangle {
         height: 6
         radius: 3
         anchors.left: parent.left
-        anchors.leftMargin: 9
+        anchors.leftMargin: 8
         anchors.verticalCenter: parent.verticalCenter
         color: pill.dotColor
     }
@@ -34,14 +28,14 @@ Rectangle {
     Text {
         id: pillText
         anchors.left: parent.left
-        anchors.leftMargin: 19
+        anchors.leftMargin: 18
         anchors.right: parent.right
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
         text: pill.label
-        color: pill.mutedForeground
-        font.pixelSize: pill.fontSizeLabel
-        font.weight: Font.DemiBold
+        color: ThemeColors.mutedForeground
+        font.pixelSize: 11
+        font.weight: Font.Medium
         elide: Text.ElideRight
     }
 }

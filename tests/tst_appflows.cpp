@@ -481,6 +481,43 @@ private slots:
         QCOMPARE(server.receivedBodies.size(), 2);
         QVERIFY(!server.receivedBodies[1].contains("data:image/jpeg;base64,"));
     }
+
+    void historyButtonSecondClickClosesPopup() {
+        FakeChatServer server;
+        Page page;
+        page.openTranslator(server);
+        auto* button = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("historyButton"));
+        auto* popup = qmlContext(page.root())->objectForName("historyPopup");
+        QVERIFY(button && popup);
+
+        page.click(button);
+        QTRY_VERIFY(popup->property("opened").toBool());
+
+        // Clicking the toggle button while open closes via CloseOnPressOutside
+        // on press; release must NOT immediately re-open the popup.
+        page.click(button);
+        QTRY_VERIFY(!popup->property("opened").toBool());
+        QTest::qWait(80);
+        QVERIFY(!popup->property("opened").toBool());
+    }
+
+    void languageComboPopupFitsInsideMinWindowHeight() {
+        FakeChatServer server;
+        Page page;
+        page.view.resize(Setting::kMinWindowWidth, Setting::kMinWindowHeight);
+        page.openTranslator(server);
+        auto* combo = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("langSelector"));
+        QVERIFY(combo);
+        page.click(combo);
+        auto* popup = combo->property("popup").value<QObject*>();
+        QVERIFY(popup);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        const qreal popupTop = combo->mapToScene(QPointF(0, popup->property("y").toReal())).y();
+        const qreal popupBottom = popupTop + popup->property("height").toReal();
+        QVERIFY2(popupBottom <= Setting::kMinWindowHeight,
+                 qPrintable(QStringLiteral("popup bottom %1 exceeds min window height %2")
+                                .arg(popupBottom).arg(Setting::kMinWindowHeight)));
+    }
 };
 
 QTEST_MAIN(TestAppFlows)

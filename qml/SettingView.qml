@@ -4,47 +4,32 @@ import TransAI
 import "."
 import "settings"
 
-// Settings page skeleton: header (back/title/saved hint/status pills) plus
-// the five section cards. Card UIs live in qml/settings/; this file keeps
-// the cross-card orchestration: provider switching, config load/save,
-// auto model detection and the debounced-save machinery.
-//
-// Public API (used by main.qml): reload(), flushPendingSave(), hotkeyError /
-// screenshotHotkeyError (aliases for the per-card registration errors),
-// shortcutRegistrar, hotkeysSupported.
+// Settings page skeleton: fixed 38px frameless top bar (matching AppView) +
+// scrollable section cards. Public API used by main.qml: reload(),
+// flushPendingSave(), hotkeyError, screenshotHotkeyError, shortcutRegistrar,
+// hotkeysSupported, cornerRadius, backClicked(), dragStarted/Moved/Ended/Canceled.
 Item {
     id: root
-    signal backClicked
+    signal backClicked()
+    signal dragStarted(real globalX, real globalY)
+    signal dragMoved(real globalX, real globalY)
+    signal dragEnded()
+    signal dragCanceled()
 
+    property real cornerRadius: 0
     property bool ready: false
     property string selectedProvider: "openai"
-    // Single source of truth for the model name lives in the Model card's
-    // input field; this alias keeps the header pill and saveConfig simple.
     property alias selectedModel: modelSection.modelText
-    // main.qml writes here when a hotkey registration fails outside a
-    // recording session; the Hotkey card displays it inline.
     property alias hotkeyError: hotkeySection.hotkeyError
-    // Same contract for the screenshot hotkey (action id "translateScreenshot");
-    // both recorders live in the Global Hotkey card.
     property alias screenshotHotkeyError: hotkeySection.screenshotHotkeyError
     property QtObject shortcutRegistrar: null
-    // Bound from main.qml (GlobalShortcutManager.hotkeysSupported). False on
-    // Wayland/headless, where the recorder is replaced by an explanation.
     property bool hotkeysSupported: true
     readonly property bool isOllamaProvider: selectedProvider === "ollama"
-    // Defaults live in ProviderDefaults (C++); Setting re-exposes them so the
-    // UI never hardcodes URLs or model names in parallel.
     readonly property string defaultOpenAiApiServer: setting.defaultOpenAiApiServer
     readonly property string defaultOpenAiModel: setting.defaultOpenAiModel
 
-    // 主题颜色（统一来自 ThemeColors 单例；字号保留本页自己的尺度）
-    readonly property color foreground: ThemeColors.foreground
-    readonly property color mutedForeground: ThemeColors.mutedForeground
-    readonly property color accent: ThemeColors.accent
-    readonly property color accentPurple: ThemeColors.accentPurple
-    readonly property color error: ThemeColors.error
-    readonly property int fontSizeLabel: 13
-    readonly property int fontSizeTitle: 21
+    readonly property int topBarHeight: 38
+    readonly property int chromeInset: 40
 
     function providerFromIndex(index) {
         return index === 1 ? "ollama" : "openai"
@@ -54,8 +39,6 @@ Item {
         return provider === "ollama" ? 1 : 0
     }
 
-    // Display-language combo mapping; the index order must match the
-    // LanguageSection model (native names stay untranslated on purpose).
     function displayLanguageFromIndex(index) {
         return index === 1 ? "zh-CN" : "en"
     }
@@ -93,14 +76,11 @@ Item {
         setting.loadConfig()
         selectedProvider = setting.provider === "ollama" ? "ollama" : "openai"
         providerSection.providerIndex = providerIndex(selectedProvider)
-        // applyProviderSettings 覆盖 server/key/model 的回填，此处不再重复推导
-        // （重复推导曾导致两处逻辑漂移的风险）。
         applyProviderSettings(selectedProvider)
         hotkeySection.shortcut = setting.shortCut
         hotkeySection.screenshotShortcut = setting.screenshotShortCut
         languageSection.languageIndex = displayLanguageIndex(setting.displayLanguage)
 
-        // Screenshot translation card backfill.
         screenshotSection.restoreMode(setting.screenshotTranslateMode)
         screenshotSection.restoreVisionModel(setting.screenshotVisionModel)
         screenshotSection.restoreAdvanced(setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
@@ -121,8 +101,6 @@ Item {
         setting.shortCut = hotkeySection.shortcut
         setting.screenshotShortCut = hotkeySection.screenshotShortcut
         setting.displayLanguage = displayLanguageFromIndex(languageSection.languageIndex)
-        // Screenshot translation. The routing mode (auto/vision/ocr), the
-        // vision model override and the advanced image options.
         setting.screenshotTranslateMode = screenshotSection.translateMode
         setting.screenshotVisionModel = screenshotSection.selectedVisionModel.trim()
         if (screenshotSection.maxImageWidth() > 0) {
@@ -137,8 +115,6 @@ Item {
         savedTimer.restart()
     }
 
-    // Debounced save for text inputs: writes at most once per pause in typing
-    // instead of once per keystroke.
     function saveConfigSoon() {
         if (!ready) {
             return
@@ -146,9 +122,6 @@ Item {
         saveDebounceTimer.restart()
     }
 
-    // Writes pending debounced edits immediately. Must run BEFORE the
-    // provider fields are swapped (provider switch, window close), otherwise
-    // the pending edits of the outgoing provider would be dropped silently.
     function flushPendingSave() {
         saveDebounceTimer.stop()
         saveConfig()
@@ -168,103 +141,175 @@ Item {
     }
 
     AppBackground {
-        accentCircleTopMargin: 90
+        cornerRadius: root.cornerRadius
     }
 
     MouseArea {
-        anchors.fill: parent
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
         onClicked: {
             hotkeySection.releaseFocus()
             hotkeySection.reapplyShortcut()
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Fixed 38px top bar matching AppView (pinned above the scrolling cards)
+    // -----------------------------------------------------------------------
+    Rectangle {
+        id: header
+        z: 4
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.topBarHeight
+        topLeftRadius: root.cornerRadius
+        topRightRadius: root.cornerRadius
+        color: ThemeColors.panelColor
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            onPressed: function(mouse) {
+                const g = mapToGlobal(mouse.x, mouse.y)
+                root.dragStarted(g.x, g.y)
+            }
+            onPositionChanged: function(mouse) {
+                if (!pressed) return
+                const g = mapToGlobal(mouse.x, mouse.y)
+                root.dragMoved(g.x, g.y)
+            }
+            onReleased: root.dragEnded()
+            onCanceled: root.dragCanceled()
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.leftMargin: root.chromeInset
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: 14
+            color: ThemeColors.border
+        }
+
+        Row {
+            id: leftCluster
+            anchors.left: parent.left
+            anchors.leftMargin: root.chromeInset + 6
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            ToolIconButton {
+                id: backButton
+                iconName: "back"
+                iconSize: 15
+                text: I18n.t("Back")
+                tooltipText: I18n.t("Back")
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: root.backClicked()
+            }
+
+            Text {
+                id: settingTitle
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.t("Settings")
+                color: ThemeColors.foreground
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+            }
+
+            Text {
+                id: savedHint
+                anchors.verticalCenter: parent.verticalCenter
+                visible: opacity > 0
+                text: I18n.t("Saved ✓")
+                color: ThemeColors.success
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                opacity: 0
+                Behavior on opacity { NumberAnimation { duration: 220 } }
+            }
+        }
+
+        Row {
+            id: statusRow
+            readonly property real availableWidth: Math.max(
+                0,
+                header.width - (leftCluster.x + leftCluster.width) - (root.chromeInset + 4) - 10
+            )
+            anchors.right: parent.right
+            anchors.rightMargin: root.chromeInset + 4
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            StatusPill {
+                id: providerPill
+                visible: root.width >= 410 && statusRow.availableWidth >= 145
+                label: selectedProvider === "ollama" ? I18n.t("LOCAL") : I18n.t("CLOUD")
+                dotColor: selectedProvider === "ollama" ? ThemeColors.accentPurple : ThemeColors.accent
+            }
+
+            StatusPill {
+                readonly property real maxPillWidth: Math.max(
+                    48,
+                    statusRow.availableWidth - (providerPill.visible ? providerPill.width + statusRow.spacing : 0)
+                )
+                visible: statusRow.availableWidth >= 48
+                label: selectedModel.trim().length > 0 ? selectedModel.trim() : I18n.t("NO MODEL")
+                dotColor: modelSection.detector.error !== "" ? ThemeColors.error : ThemeColors.success
+                width: Math.min(maxPillWidth, implicitWidth)
+            }
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: ThemeColors.border
+        }
+    }
+
     Flickable {
         id: flickable
-        anchors.fill: parent
-        anchors.margins: 16
-        contentHeight: contentColumn.height + 8
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        anchors.topMargin: 12
+        anchors.bottomMargin: 12
+        contentHeight: contentColumn.height + 6
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+
         ScrollBar.vertical: ScrollBar {
-            policy: flickable.contentHeight > flickable.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            width: 6
+            id: settingsScrollBar
+            policy: flickable.contentHeight > flickable.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+            width: 8
+            padding: 2
+            background: Item {}
+            contentItem: Rectangle {
+                implicitWidth: 4
+                radius: 2
+                color: settingsScrollBar.pressed || settingsScrollBar.hovered
+                    ? ThemeColors.scrollbarThumbHover
+                    : ThemeColors.scrollbarThumb
+                opacity: settingsScrollBar.active || settingsScrollBar.hovered ? 1.0 : 0.45
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+            }
         }
 
         Column {
             id: contentColumn
             anchors.left: parent.left
             anchors.right: parent.right
+            anchors.rightMargin: flickable.contentHeight > flickable.height ? 8 : 0
             anchors.top: parent.top
             spacing: 10
-
-            Item {
-                id: header
-                width: parent.width
-                height: 44
-
-                RoundIconButton {
-                    id: backButton
-                    anchors.left: parent.left
-                    // 让位给窗口级置顶按钮（main.qml 的左上角 chrome）
-                    anchors.leftMargin: 34
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 38
-                    height: 38
-                    label: "‹"
-                    onClicked: backClicked()
-                }
-
-                Item {
-                    id: titleRow
-                    anchors.left: backButton.right
-                    anchors.leftMargin: 12
-                    anchors.right: parent.right
-                    anchors.verticalCenter: backButton.verticalCenter
-                    height: 40
-
-                    Text {
-                        id: settingTitle
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: I18n.t("Settings")
-                        color: foreground
-                        font.pixelSize: fontSizeTitle
-                        font.bold: true
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        id: savedHint
-                        anchors.right: statusRow.left
-                        anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: I18n.t("Saved ✓")
-                        color: accent
-                        font.pixelSize: fontSizeLabel
-                        opacity: 0
-                        Behavior on opacity { NumberAnimation { duration: 250 } }
-                    }
-
-                    Row {
-                        id: statusRow
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
-
-                        StatusPill {
-                            label: selectedProvider === "ollama" ? I18n.t("LOCAL") : I18n.t("CLOUD")
-                            dotColor: selectedProvider === "ollama" ? accentPurple : accent
-                        }
-
-                        StatusPill {
-                            label: selectedModel.trim().length > 0 ? selectedModel.trim() : I18n.t("NO MODEL")
-                            dotColor: modelSection.detector.error !== "" ? root.error : accent
-                            width: Math.min(170, implicitWidth)
-                        }
-                    }
-                }
-            }
 
             LanguageSection {
                 id: languageSection
@@ -276,9 +321,6 @@ Item {
                 ollama: root.isOllamaProvider
                 defaultServerText: root.defaultOpenAiApiServer
                 onProviderActivated: function(index) {
-                    // Persist the outgoing provider's pending edits
-                    // (including the model) while its fields are still
-                    // in the inputs, then swap in the new provider's values.
                     flushPendingSave()
                     selectedProvider = providerFromIndex(index)
                     applyProviderSettings(selectedProvider)
@@ -291,8 +333,6 @@ Item {
                             setting.ollamaApiServer = providerSection.serverText.trim()
                         } else {
                             setting.openaiApiServer = providerSection.serverText.trim()
-                            // TextField.textEdited is user-only: this refresh
-                            // cannot assign the previous secret to a new host.
                             providerSection.keyText = setting.openaiApiKey
                         }
                         saveConfigSoon()
@@ -337,7 +377,6 @@ Item {
                 onEdited: saveConfigSoon()
                 onSaveRequested: saveConfig()
             }
-
         }
     }
 

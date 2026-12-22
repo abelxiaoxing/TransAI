@@ -89,12 +89,13 @@ qml/
 ├── MainHistoryPopup.qml            # Recent-translations popup (used by AppView)
 ├── SettingView.qml                 # Settings page skeleton: header + section wiring, load/save orchestration
 ├── settings/                       # Setting sections, in page order: Language/Provider/Model/Hotkey/Screenshot +
-│                                   #   shared SectionCard/SettingsRow/StatusPill/RoundIconButton/ShortcutRecorder
+│                                   #   shared SectionCard/SettingsRow/StatusPill/ShortcutRecorder
 │                                   #   (HotkeySection holds both the selection and the screenshot recorder)
-├── AppBackground.qml               # Shared gradient + neon-circle page background
-├── ThemedComboBox.qml              # Shared dark-theme ComboBox (settings page)
-├── GTextEdit.qml                   # Flickable-based text editor
-├── IconButton.qml                  # Image-based stateful button
+├── AppBackground.qml               # Shared neutral-graphite page canvas
+├── ThemedComboBox.qml              # Shared dark-theme ComboBox (compact toolbar + settings page)
+├── GTextEdit.qml                   # Flickable-based text editor with thin overlay scrollbar
+├── VectorIcon.qml                  # Zero-dependency Canvas vector line icons (24x24 grid)
+├── ToolIconButton.qml              # Compact monochrome icon button with tooltip & accessibility
 ├── ThemeColors.qml                 # Dark-palette singleton (registered in qmldir)
 ├── I18n.qml                        # UI-language singleton (en / zh-CN, registered in qmldir)
 ├── qmldir                          # QML module registration
@@ -171,7 +172,7 @@ scripts/                            # Windows build/publish scripts
 5. **Headless platforms (offscreen/minimal/dummy)**: GlobalShortcutManager refuses registration there (QHotkey's X11 backend segfaults); smoke tests log a shortcutRegisterFailed instead of crashing
 
 ### Window Management
-- The window starts unpinned (not always-on-top); the pin toggle mutates `mainWindow.flags` and opts into always-on-top. The pin button is window-level chrome owned by `main.qml` (id `pinButton`, z above the page stack) and pinned to the window's top-left corner, so it looks and behaves identically on the translation and settings pages and never scrolls away with the settings Flickable; both page headers leave room for it (`AppView` title leftMargin / `SettingView` back-button leftMargin). State lives in `mainWindow.pinned` (single source of truth, written only by `mainWindow.setPinned()`), which the auto-hide logic reads — pages never touch the flag
+- The window is frameless (`Qt.FramelessWindowHint`) across all platforms and starts unpinned (not always-on-top); the pin toggle mutates `mainWindow.flags` and opts into always-on-top. Both the pin button (`pinButton`, top-left) and close button (`windowCloseButton`, top-right) are window-level chrome owned by `main.qml` (z above the page stack), so they behave identically on the translation and settings pages and never scroll away with the settings Flickable; both page headers reserve `chromeInset` on left and right for them. State lives in `mainWindow.pinned` (single source of truth, written only by `mainWindow.setPinned()`), which the auto-hide logic reads — pages never touch the flag. On Wayland/macOS (`useTransparentRoundedWindow`), `windowFrame.radius` is propagated to `AppBackground` and page headers so corners clip cleanly; 8-way resize handles use `startSystemResize()` where supported and a manual global-coordinate fallback on macOS/unsupported WMs
 - Auto-hide is click-driven, not focus-driven. The real "clicked outside" signal is `GlobalClickMonitor` (passive read-only evdev BTN_LEFT observation, context property `globalClickMonitor`). Telling an outside click from an in-window one is subtle: the `HoverHandler` in `main.qml` lies while an in-window popup (default `Popup.Item`, e.g. the model/provider dropdowns) is open — the popup captures hover, so clicks on it report `hovered=false` at the window root. `main.qml` therefore defers the hide decision ~120 ms after each evdev press (`outsideClickCheckTimer`) and consults `WindowDismissHelper::msecsSinceLastWindowPress()` — an event filter on the root window (`trackWindow()` in main.cpp) that timestamps every press delivered to the window. evdev usually wins the race against the compositor-forwarded window event, hence the deferral; a press paired with a recent in-window press (<250 ms) is never click-outside. This exists because Wayland clients receive NO event for clicks landing on other windows; it needs read access to pointer device nodes (uaccess rule, see docs/hyprland-integration.md) and degrades gracefully without it. Deactivation-driven hides still go through `tryAutoHide()` → `WindowDismissHelper::shouldHideOnDeactivate()`: X11 queries the X server's live button mask via `XQueryPointer` (hides only when the focus loss came from a left-click); Windows/macOS treat any deactivation as a click; Wayland hides only when the deactivation clearly was not caused by the pointer leaving (>300 ms after the last leave). Under focus-follows-mouse compositors (e.g. Hyprland `input:follow_mouse=1`) without evdev access the window survives mouse moves and is dismissed with Esc or the ✕ button
 
 ## Testing Strategy

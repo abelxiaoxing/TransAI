@@ -2,34 +2,21 @@ import QtQuick
 import QtQuick.Controls
 import ".."
 
-// "Global Hotkey" card: both hotkey recorders (selection translation and
-// screenshot translation) plus the shared Wayland guidance (one hint box
-// listing both CLI commands with copy buttons, and the click-outside
-// capability notice). The recorders reuse the shared ShortcutRecorder
-// component (behavior equivalent: accept/clear fire edited(), cancel
-// restores the previous registration).
+// "Global Hotkey" card: selection & screenshot shortcut recorders plus Wayland
+// CLI command guidance and evdev click-outside availability notice.
 SectionCard {
     id: section
     title: I18n.t("Global Hotkey")
 
-    readonly property color mutedForeground: ThemeColors.mutedForeground
-    readonly property color infoText: ThemeColors.infoText
-    readonly property color errorColor: ThemeColors.error
-    readonly property int fontSizeLabel: 13
+    readonly property int fontSizeHint: 12
 
-    // Selection-translation hotkey (action id "translateSelection").
     property alias shortcut: selectionRecorder.shortcut
-    // Screenshot-translation hotkey (action id "translateScreenshot").
     property alias screenshotShortcut: screenshotRecorder.shortcut
-    // Last hotkey-registration failure, shown inline. Aliased to the
-    // recorders so main.qml can write startup failures straight into their
-    // display.
     property alias hotkeyError: selectionRecorder.errorText
     property alias screenshotHotkeyError: screenshotRecorder.errorText
     property bool hotkeysSupported: true
     property QtObject shortcutRegistrar: null
 
-    // Shortcut text changed (user accepted/cleared); page debounces the save.
     signal edited()
 
     function releaseFocus() {
@@ -37,8 +24,6 @@ SectionCard {
         screenshotRecorder.focus = false
     }
 
-    // Background-click hook: re-apply the current shortcuts (a cancelled
-    // recording session may have left a registration cleared).
     function reapplyShortcut() {
         if (shortcutRegistrar === null) {
             return
@@ -57,8 +42,6 @@ SectionCard {
         ShortcutRecorder {
             id: selectionRecorder
             width: parent.width
-            // Action id this recorder binds; GlobalShortcutManager uses it as
-            // the slot for both registration and conflict arbitration.
             actionId: "translateSelection"
             registrar: section.shortcutRegistrar
             hotkeysSupported: section.hotkeysSupported
@@ -68,16 +51,13 @@ SectionCard {
 
     Text {
         width: parent.width
-        // 缩进到控件列：错误从属于录制器，与其左缘对齐。
         leftPadding: section.fieldColumnX
         visible: section.hotkeysSupported && section.hotkeyError.length > 0
-        // Fixed English reasons from C++ translate through the I18n table;
-        // dynamic ones fall through unchanged.
         text: I18n.t(section.hotkeyError)
-        color: section.errorColor
-        font.pixelSize: section.fontSizeLabel
+        color: ThemeColors.error
+        font.pixelSize: section.fontSizeHint
         wrapMode: Text.WordWrap
-        lineHeight: 1.25
+        lineHeight: 1.3
     }
 
     SettingsRow {
@@ -96,28 +76,23 @@ SectionCard {
     Text {
         width: parent.width
         leftPadding: section.fieldColumnX
-        // Same gate as the selection error: on Wayland/headless the Wayland
-        // notice below already explains why nothing could be registered.
         visible: section.hotkeysSupported && section.screenshotHotkeyError.length > 0
-        // Fixed English reasons from C++ translate through the I18n table.
         text: I18n.t(section.screenshotHotkeyError)
-        color: section.errorColor
-        font.pixelSize: section.fontSizeLabel
+        color: ThemeColors.error
+        font.pixelSize: section.fontSizeHint
         wrapMode: Text.WordWrap
-        lineHeight: 1.25
+        lineHeight: 1.3
     }
 
-    // Card-wide Wayland notice: in-app registration is impossible there, so
-    // both recorders degrade to display-only and the user binds the CLI
-    // commands in the compositor instead. One box lists both commands.
+    // Wayland CLI command card.
     Rectangle {
         width: parent.width
         visible: !section.hotkeysSupported
         height: visible ? waylandColumn.implicitHeight + 20 : 0
-        radius: 10
-        color: Qt.alpha(section.infoText, 0.08)
+        radius: 8
+        color: ThemeColors.infoBg
         border.width: 1
-        border.color: Qt.alpha(section.infoText, 0.25)
+        border.color: ThemeColors.accentBorder
 
         Column {
             id: waylandColumn
@@ -126,39 +101,48 @@ SectionCard {
             anchors.verticalCenter: parent.verticalCenter
             anchors.leftMargin: 10
             anchors.rightMargin: 10
-            spacing: 8
+            spacing: 7
 
             Text {
                 width: parent.width
                 text: I18n.t("Global hotkeys aren't available on Wayland. Bind shortcuts in your desktop settings to run these commands:")
-                color: section.infoText
-                font.pixelSize: section.fontSizeLabel
+                color: ThemeColors.infoText
+                font.pixelSize: section.fontSizeHint
                 wrapMode: Text.WordWrap
-                lineHeight: 1.25
+                lineHeight: 1.35
             }
 
-            // Lets the user copy the exact CLI command into their compositor
-            // hotkey config (Wayland has no in-app hotkeys).
-            Row {
+            Rectangle {
                 width: parent.width
-                spacing: 8
+                height: 28
+                radius: 6
+                color: ThemeColors.fieldColor
+                border.width: 1
+                border.color: ThemeColors.border
 
                 Text {
-                    width: parent.width - selectionCopy.implicitWidth - 8
-                    text: "TransAI --translate-selection"
-                    color: section.mutedForeground
-                    font.pixelSize: section.fontSizeLabel
-                    elide: Text.ElideRight
+                    anchors.left: parent.left
+                    anchors.leftMargin: 9
+                    anchors.right: selectionCopy.left
+                    anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
+                    text: "TransAI --translate-selection"
+                    color: ThemeColors.secondaryForeground
+                    font.pixelSize: 12
+                    font.family: "monospace"
+                    elide: Text.ElideRight
                 }
 
                 Text {
                     id: selectionCopy
+                    anchors.right: parent.right
+                    anchors.rightMargin: 9
+                    anchors.verticalCenter: parent.verticalCenter
                     text: selectionCopyFeedback.running ? I18n.t("Copied ✓") : I18n.t("Copy command")
-                    color: selectionCopyFeedback.running ? section.accent
-                         : (selectionCopyArea.containsMouse ? section.accentHover : section.mutedForeground)
-                    font.pixelSize: section.fontSizeLabel
-                    font.weight: Font.DemiBold
+                    color: selectionCopyFeedback.running ? ThemeColors.success
+                         : (selectionCopyArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground)
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
                     Accessible.role: Accessible.Button
                     Accessible.name: I18n.t("Copy command")
                     Accessible.onPressAction: selectionCopyArea.clicked(null)
@@ -166,6 +150,7 @@ SectionCard {
                     MouseArea {
                         id: selectionCopyArea
                         anchors.fill: parent
+                        anchors.margins: -4
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
@@ -173,33 +158,41 @@ SectionCard {
                             selectionCopyFeedback.restart()
                         }
                     }
-                    Timer {
-                        id: selectionCopyFeedback
-                        interval: 1500
-                    }
+                    Timer { id: selectionCopyFeedback; interval: 1500 }
                 }
             }
 
-            Row {
+            Rectangle {
                 width: parent.width
-                spacing: 8
+                height: 28
+                radius: 6
+                color: ThemeColors.fieldColor
+                border.width: 1
+                border.color: ThemeColors.border
 
                 Text {
-                    width: parent.width - screenshotCopy.implicitWidth - 8
-                    text: "TransAI --translate-screenshot"
-                    color: section.mutedForeground
-                    font.pixelSize: section.fontSizeLabel
-                    elide: Text.ElideRight
+                    anchors.left: parent.left
+                    anchors.leftMargin: 9
+                    anchors.right: screenshotCopy.left
+                    anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
+                    text: "TransAI --translate-screenshot"
+                    color: ThemeColors.secondaryForeground
+                    font.pixelSize: 12
+                    font.family: "monospace"
+                    elide: Text.ElideRight
                 }
 
                 Text {
                     id: screenshotCopy
+                    anchors.right: parent.right
+                    anchors.rightMargin: 9
+                    anchors.verticalCenter: parent.verticalCenter
                     text: screenshotCopyFeedback.running ? I18n.t("Copied ✓") : I18n.t("Copy command")
-                    color: screenshotCopyFeedback.running ? section.accent
-                         : (screenshotCopyArea.containsMouse ? section.accentHover : section.mutedForeground)
-                    font.pixelSize: section.fontSizeLabel
-                    font.weight: Font.DemiBold
+                    color: screenshotCopyFeedback.running ? ThemeColors.success
+                         : (screenshotCopyArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground)
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
                     Accessible.role: Accessible.Button
                     Accessible.name: I18n.t("Copy command")
                     Accessible.onPressAction: screenshotCopyArea.clicked(null)
@@ -207,6 +200,7 @@ SectionCard {
                     MouseArea {
                         id: screenshotCopyArea
                         anchors.fill: parent
+                        anchors.margins: -4
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
@@ -214,25 +208,19 @@ SectionCard {
                             screenshotCopyFeedback.restart()
                         }
                     }
-                    Timer {
-                        id: screenshotCopyFeedback
-                        interval: 1500
-                    }
+                    Timer { id: screenshotCopyFeedback; interval: 1500 }
                 }
             }
         }
     }
 
-    // Click-outside-to-hide on Wayland needs read access to the evdev device
-    // nodes; without it the window silently stays up (Esc / ✕ still work).
-    // Surface the degraded state instead.
     Text {
         visible: !section.hotkeysSupported && !globalClickMonitor.available
         width: parent.width
         text: I18n.t("Click-outside-to-hide is unavailable: TransAI can't read the pointer devices (/dev/input). See docs/hyprland-integration.md for the udev rule.")
-        color: section.mutedForeground
-        font.pixelSize: section.fontSizeLabel
+        color: ThemeColors.mutedForeground
+        font.pixelSize: section.fontSizeHint
         wrapMode: Text.WordWrap
-        lineHeight: 1.25
+        lineHeight: 1.35
     }
 }

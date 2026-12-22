@@ -88,11 +88,11 @@ class Setting : public QObject
     Q_PROPERTY(int maxWindowHeight READ maxWindowHeight CONSTANT)
 
 public:
-    static constexpr int kDefaultWindowWidth = 460;
-    static constexpr int kDefaultWindowHeight = 700;
-    static constexpr int kMinWindowWidth = 400;
+    static constexpr int kDefaultWindowWidth = 440;
+    static constexpr int kDefaultWindowHeight = 460;
+    static constexpr int kMinWindowWidth = 360;
     static constexpr int kMaxWindowWidth = 3840;
-    static constexpr int kMinWindowHeight = 500;
+    static constexpr int kMinWindowHeight = 280;
     static constexpr int kMaxWindowHeight = 2160;
 
     explicit Setting(QObject* parent = nullptr);

@@ -10,6 +10,9 @@ import TransAI
 Window {
     id: mainWindow
     visible: !startHidden
+    // Frameless across all platforms (Windows, Wayland, X11, macOS) so the
+    // custom 38px toolbar is the sole chrome — no double title bars or Qt CSD.
+    flags: Qt.Window | Qt.FramelessWindowHint
     // Geometry comes from Setting (single source of truth: the same constants
     // clamp the persisted size on load). The width/height bindings are
     // deliberately broken by the WM on user resize and by the restore below.
@@ -19,27 +22,32 @@ Window {
     minimumHeight: setting.minWindowHeight
     title: "TransAI"
 
-    // 应用主题样式
-    color: ThemeColors.background
+    color: windowDismiss.useTransparentRoundedWindow ? "transparent" : ThemeColors.background
 
     property bool isDraggingWindow: false
     property bool usingSystemMove: false
+    property bool usingSystemResize: false
+    property double systemDragStartedAt: 0
+    property point manualDragPressGlobal: Qt.point(0, 0)
+    property point manualDragStartPos: Qt.point(0, 0)
+    property int manualResizeEdges: 0
+    property point manualResizePressGlobal: Qt.point(0, 0)
+    property rect manualResizeStartGeom: Qt.rect(0, 0, 0, 0)
+    readonly property bool syncSystemMove: Qt.platform.os === "windows" || Qt.platform.os === "macos"
     // 置顶状态的唯一来源。按钮本身是窗口级 chrome（见下方左上角的 pinButton），
     // 翻译页与设置页共用同一枚按钮，所以状态属于窗口而不是某一页。
     property bool pinned: false
     // 指针最近一次离开窗口的时间戳（Date.now() 毫秒），-1 表示本次显示以来未离开过。
-    // Wayland 客户端无法感知窗口外的点击，该时间用于区分“鼠标移开导致的失焦”
-    // 与“点击别处导致的失焦”（见 WindowDismissHelper）。
     property double lastPointerLeaveMs: -1
 
-    // 置顶开关：唯一写入口，窗口 flags 只在这里变更。
+    // 置顶开关：唯一写入口，窗口 flags 只在这里变更，并始终保留无边框标志。
     function setPinned(value) {
         mainWindow.pinned = value
-        if (value) {
-            mainWindow.flags = mainWindow.flags | Qt.WindowStaysOnTopHint
-        } else {
-            mainWindow.flags = mainWindow.flags & ~Qt.WindowStaysOnTopHint
-        }
+        const baseFlags = Qt.Window | Qt.FramelessWindowHint
+        mainWindow.flags = value ? (baseFlags | Qt.WindowStaysOnTopHint) : baseFlags
+        Qt.callLater(function() {
+            windowDismiss.applyFramelessWindowStyle(mainWindow)
+        })
     }
 
     function showMainWindow() {
@@ -52,10 +60,6 @@ Window {
         windowDismiss.ensureWindowVisible(mainWindow)
     }
 
-    // 失焦后是否自动隐藏的统一入口：置顶或拖拽中绝不隐藏，其余交给平台策略。
-    // - X11：查询 X 服务器真实按键状态，仅左键点击导致的失焦才隐藏；
-    // - Wayland：无法感知窗口外点击，仅当失焦明显不是指针离开引起时才隐藏；
-    // - Windows/macOS：指针移动不会导致失焦，失焦即视为点击外部。
     function tryAutoHide() {
         if (mainWindow.active || mainWindow.pinned || isDraggingWindow) {
             return
@@ -77,10 +81,6 @@ Window {
         }
     }
 
-    // Screenshot flow: hide the window first so it never captures itself,
-    // give the compositor a beat to actually unmap it, then capture. On
-    // Wayland the portal system UI takes over (region/window selection); on
-    // other platforms the in-app region-selection overlays open instead.
     function startScreenshotCapture() {
         if (screenshotCapture.captureInProgress) {
             return
@@ -91,7 +91,6 @@ Window {
         screenshotDelayTimer.restart()
     }
 
-    // In-app region selection (non-Wayland): one overlay per grabbed screen.
     property var regionOverlays: []
 
     function openRegionSelection() {
@@ -100,8 +99,6 @@ Window {
         const screens = Qt.application.screens
         for (var i = 0; i < infos.length; ++i) {
             const overlay = regionSelectorComponent.createObject(null, {
-                // Selection replies use the compact capture slot; placement uses
-                // the original index (earlier screens may have failed to grab).
                 screenIndex: i,
                 imageDataUrl: infos[i].dataUrl,
                 previewWidth: infos[i].previewWidth,
@@ -135,18 +132,99 @@ Window {
         regionOverlays = []
     }
 
-
-    function beginWindowDrag() {
+    function beginWindowDrag(globalX, globalY) {
         closeWindowAnimation.stop()
         mainWindow.opacity = 1
         dragStateResetTimer.stop()
         isDraggingWindow = true
+        usingSystemResize = false
+        manualResizeEdges = 0
+        manualDragPressGlobal = Qt.point(globalX, globalY)
+        manualDragStartPos = Qt.point(mainWindow.x, mainWindow.y)
         usingSystemMove = mainWindow.startSystemMove()
+        if (usingSystemMove) {
+            systemDragStartedAt = Date.now()
+            // Windows/macOS run system move synchronously until mouse release.
+            // Wayland/X11 run asynchronously; do not reset mid-drag on a timer.
+            if (syncSystemMove) {
+                finishWindowDrag()
+            }
+        }
+    }
+
+    function updateWindowDrag(globalX, globalY) {
+        if (!isDraggingWindow || usingSystemMove) {
+            return
+        }
+        mainWindow.x = Math.round(manualDragStartPos.x + (globalX - manualDragPressGlobal.x))
+        mainWindow.y = Math.round(manualDragStartPos.y + (globalY - manualDragPressGlobal.y))
+    }
+
+    function beginWindowResize(edges, globalX, globalY) {
+        closeWindowAnimation.stop()
+        mainWindow.opacity = 1
+        dragStateResetTimer.stop()
+        isDraggingWindow = true
+        usingSystemMove = false
+        manualResizeEdges = edges
+        manualResizePressGlobal = Qt.point(globalX, globalY)
+        manualResizeStartGeom = Qt.rect(mainWindow.x, mainWindow.y, mainWindow.width, mainWindow.height)
+        usingSystemResize = mainWindow.startSystemResize(edges)
+        if (usingSystemResize) {
+            systemDragStartedAt = Date.now()
+            // Windows runs system resize synchronously; Wayland/X11 run async.
+            // macOS returns false and falls through to updateWindowResize().
+            if (Qt.platform.os === "windows") {
+                finishWindowDrag()
+            }
+        }
+    }
+
+    function updateWindowResize(globalX, globalY) {
+        if (!isDraggingWindow || usingSystemResize || manualResizeEdges === 0) {
+            return
+        }
+        const dx = globalX - manualResizePressGlobal.x
+        const dy = globalY - manualResizePressGlobal.y
+        const minW = mainWindow.minimumWidth
+        const maxW = setting.maxWindowWidth
+        const minH = mainWindow.minimumHeight
+        const maxH = setting.maxWindowHeight
+
+        if (manualResizeEdges & Qt.RightEdge) {
+            mainWindow.width = Math.max(minW, Math.min(maxW, Math.round(manualResizeStartGeom.width + dx)))
+        } else if (manualResizeEdges & Qt.LeftEdge) {
+            const newW = Math.max(minW, Math.min(maxW, Math.round(manualResizeStartGeom.width - dx)))
+            mainWindow.x = Math.round(manualResizeStartGeom.x + (manualResizeStartGeom.width - newW))
+            mainWindow.width = newW
+        }
+        if (manualResizeEdges & Qt.BottomEdge) {
+            mainWindow.height = Math.max(minH, Math.min(maxH, Math.round(manualResizeStartGeom.height + dy)))
+        } else if (manualResizeEdges & Qt.TopEdge) {
+            const newH = Math.max(minH, Math.min(maxH, Math.round(manualResizeStartGeom.height - dy)))
+            mainWindow.y = Math.round(manualResizeStartGeom.y + (manualResizeStartGeom.height - newH))
+            mainWindow.height = newH
+        }
     }
 
     function finishWindowDrag() {
+        if (!isDraggingWindow) {
+            return
+        }
         usingSystemMove = false
+        usingSystemResize = false
+        manualResizeEdges = 0
         dragStateResetTimer.restart()
+    }
+
+    function cancelWindowDrag() {
+        // On Wayland/X11, handing pointer grab to the compositor immediately
+        // cancels the originating MouseArea while the move/resize is still
+        // active; only finish immediately for manual fallback drags/resizes.
+        if (usingSystemMove || usingSystemResize) {
+            return
+        }
+        finishWindowDrag()
     }
 
     GlobalShortcutManager {
@@ -160,10 +238,6 @@ Window {
         }
         onShortcutRegisterFailed: function(actionId, reason) {
             console.warn("Shortcut registration failed", actionId, reason)
-            // Surface startup/registration failures next to the recorder that
-            // owns the action (a screenshot-hotkey failure used to show up in
-            // the selection card) instead of leaving the user with a silently
-            // broken hotkey.
             if (actionId === "translateScreenshot") {
                 settingView.screenshotHotkeyError = reason
             } else {
@@ -178,9 +252,7 @@ Window {
             mainWindow.showMainWindow()
             appView.startScreenshotTranslation(image)
         }
-        onCaptureCanceled: {
-            // User dismissed the system screenshot UI; not an error, stay hidden.
-        }
+        onCaptureCanceled: {}
         onCaptureFailed: function(reason) {
             console.warn("Screenshot capture failed", reason)
             mainWindow.showMainWindow()
@@ -193,8 +265,7 @@ Window {
 
     Component {
         id: regionSelectorComponent
-        RegionSelectorWindow {
-        }
+        RegionSelectorWindow {}
     }
 
     Timer {
@@ -225,15 +296,19 @@ Window {
         }
     }
 
-    // 物理左键按下（evdev 直通）：Wayland 下窗口完全收不到发生在别处的点击事件，
-    // 这是唯一能感知“点击窗口外”的信号；指针在窗口内的点击由 hovered 过滤。
-    // 注意 hovered 并不可靠：场景内弹窗（默认 Popup.Item，如模型下拉列表）展开时
-    // 会独占悬停，指针落在弹窗上时 hovered 为 false，但那仍是窗口内点击。因此
-    // 延迟一拍再判定——evdev 事件先于合成器转发的窗口事件到达，给本窗口的事件
-    // 流留出记录这次按下的时间（见 outsideClickCheckTimer）。
     Connections {
         target: globalClickMonitor
         function onLeftButtonPressed() {
+            // A fresh physical left-press well after an async system move/resize
+            // began proves the previous grab already ended (BTN_LEFT was released).
+            if (mainWindow.isDraggingWindow
+                && (mainWindow.usingSystemMove || mainWindow.usingSystemResize)
+                && Date.now() - mainWindow.systemDragStartedAt > 150) {
+                mainWindow.isDraggingWindow = false
+                mainWindow.usingSystemMove = false
+                mainWindow.usingSystemResize = false
+                mainWindow.manualResizeEdges = 0
+            }
             if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow) {
                 return
             }
@@ -249,9 +324,6 @@ Window {
             if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow) {
                 return
             }
-            // 这次物理点击若同时投递到了本窗口（含场景内弹窗），则不是点击外部。
-            // 阈值取 250ms：配对事件正常在数毫秒内到达，裕量足够；连续点击慢于
-            // 该间隔时互不影响。
             const sincePress = windowDismiss.msecsSinceLastWindowPress()
             if (sincePress >= 0 && sincePress < 250) {
                 return
@@ -260,10 +332,6 @@ Window {
         }
     }
 
-    // Sole registration funnel for every global hotkey: the action id picks
-    // the slot, so the selection and screenshot recorders cannot drift apart
-    // and GlobalShortcutManager rejects a chord that another action holds.
-    // `lastError` carries the manager's reason for a rejected attempt.
     QtObject {
         id: shortcutRegistrar
         property string lastError: ""
@@ -283,9 +351,6 @@ Window {
     }
 
     Component.onCompleted: {
-        // Restore the persisted window size (0 = not set → keep defaults).
-        // Imperative assignment on purpose: the window manager rewrites
-        // width/height on user resizes, a binding would fight it.
         if (setting.windowWidth > 0) {
             mainWindow.width = setting.windowWidth
         }
@@ -301,8 +366,6 @@ Window {
         }
     }
 
-    // Persist window resizes, debounced (WM-driven resize storms would
-    // otherwise write the config on every pixel).
     onWidthChanged: geometrySaveTimer.restart()
     onHeightChanged: geometrySaveTimer.restart()
     Timer {
@@ -316,50 +379,20 @@ Window {
         }
     }
 
-    MouseArea{
-        id:mouseArea
-       anchors.fill: parent
-       property point clickPos: Qt.point(0, 0)
-
-       acceptedButtons: Qt.LeftButton
-
-       onPressed: {
-           clickPos  = Qt.point(mouseX ,mouseY)
-           beginWindowDrag()
-       }
-
-       onPositionChanged: {
-           if (usingSystemMove) {
-               return
-           }
-
-           var delta = Qt.point(mouseX -clickPos.x, mouseY-clickPos.y)
-           mainWindow.x += delta.x;
-           mainWindow.y += delta.y;
-       }
-
-       onReleased: {
-           finishWindowDrag()
-       }
-
-       onCanceled: {
-            finishWindowDrag()
-       }
-   }
-
-  
     Timer {
         id: dragStateResetTimer
         interval: 120
         repeat: false
         onTriggered: {
             isDraggingWindow = false
+            usingSystemMove = false
+            usingSystemResize = false
+            manualResizeEdges = 0
             windowDismiss.ensureWindowVisible(mainWindow)
             tryAutoHide()
         }
     }
 
-    // 窗口关闭动画
     SequentialAnimation {
         id: closeWindowAnimation
 
@@ -367,88 +400,127 @@ Window {
             target: mainWindow
             property: "opacity"
             to: 0
-            duration: 250
+            duration: 180
             easing.type: Easing.OutQuad
         }
 
         ScriptAction {
             script: {
-                mainWindow.visible = false;
-                mainWindow.opacity = 1; // 重置透明度
+                mainWindow.visible = false
+                mainWindow.opacity = 1
             }
         }
     }
 
     onClosing: {
-        // Persist debounced-but-unwritten settings edits before quitting.
         settingView.flushPendingSave()
     }
 
     onActiveChanged: {
-        if(active){
+        if (active) {
             closeWindowAnimation.stop()
             mainWindow.opacity = 1
             mainWindow.visible = true
-        }else{
-            // 失焦不等于点击外部（跟随鼠标焦点时移开鼠标也会失焦），交给统一策略判断
+        } else {
+            if (isDraggingWindow && (usingSystemMove || usingSystemResize)
+                && Date.now() - systemDragStartedAt > 250) {
+                isDraggingWindow = false
+                usingSystemMove = false
+                usingSystemResize = false
+                manualResizeEdges = 0
+            }
             tryAutoHide()
         }
     }
 
+    component ResizeHandle: MouseArea {
+        property int edges: 0
+        acceptedButtons: Qt.LeftButton
+        onPressed: function(mouse) {
+            const g = mapToGlobal(mouse.x, mouse.y)
+            mainWindow.beginWindowResize(edges, g.x, g.y)
+        }
+        onPositionChanged: function(mouse) {
+            if (!pressed) return
+            const g = mapToGlobal(mouse.x, mouse.y)
+            mainWindow.updateWindowResize(g.x, g.y)
+        }
+        onReleased: mainWindow.finishWindowDrag()
+        onCanceled: mainWindow.cancelWindowDrag()
+    }
 
-
-
-
-    Item{
+    // Visual frame with rounded corners on transparent compositors
+    // (Wayland / macOS; propagated to AppBackground and page headers because
+    // Item.clip only clips rectangularly) and a subtle 1px hairline border.
+    Rectangle {
+        id: windowFrame
         anchors.fill: parent
+        radius: windowDismiss.useTransparentRoundedWindow ? 12 : 0
+        color: ThemeColors.background
+        clip: true
         focus: true
 
-        // 被动观察指针进出窗口，只记录离开时间戳，不拦截任何事件
         HoverHandler {
             id: windowHover
             onHoveredChanged: {
                 if (!hovered) {
                     mainWindow.lastPointerLeaveMs = Date.now()
+                } else if (mainWindow.isDraggingWindow
+                           && (mainWindow.usingSystemMove || mainWindow.usingSystemResize)
+                           && Date.now() - mainWindow.systemDragStartedAt > 80) {
+                    // Compositor returned the pointer to our surface after an
+                    // async Wayland/X11 move or resize grab finished.
+                    mainWindow.finishWindowDrag()
                 }
             }
         }
 
-        Keys.onPressed:(event)=> {
+        Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape) {
-                // Esc 是显式操作，无论是否置顶都隐藏窗口
                 closeWindowAnimation.start()
                 event.accepted = true
             }
         }
 
+        // Background drag fallback for any unclaimed blank surface.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+
+            onPressed: function(mouse) {
+                const g = mapToGlobal(mouse.x, mouse.y)
+                mainWindow.beginWindowDrag(g.x, g.y)
+            }
+            onPositionChanged: function(mouse) {
+                if (!pressed) return
+                const g = mapToGlobal(mouse.x, mouse.y)
+                mainWindow.updateWindowDrag(g.x, g.y)
+            }
+            onReleased: mainWindow.finishWindowDrag()
+            onCanceled: mainWindow.cancelWindowDrag()
+        }
+
         SystemTrayIcon {
             id: trayIcon
-            visible:true
+            visible: true
             icon.source: Qt.platform.os === "macos" ? "qrc:///res/tray.png" : "qrc:///res/logo/logo.png"
-            // create menu for status bar
 
             menu: Menu {
-
                 MenuItem {
                     text: I18n.t("Translate selection")
                     onTriggered: mainWindow.handleApplicationCommand("translate-selection")
                 }
-
                 MenuItem {
                     text: I18n.t("Translate screenshot")
                     onTriggered: mainWindow.handleApplicationCommand("translate-screenshot")
                 }
-
                 MenuItem {
                     text: I18n.t("Show")
                     onTriggered: mainWindow.showMainWindow()
                 }
-
                 MenuItem {
                     text: I18n.t("Quit")
                     onTriggered: {
-                        // Qt.quit() bypasses the window's onClosing, so flush
-                        // debounced settings edits here as well.
                         settingView.flushPendingSave()
                         Qt.quit()
                     }
@@ -456,36 +528,40 @@ Window {
             }
 
             onActivated: function(reason) {
-                // A context click opens the tray menu. Raising the translator
-                // here would steal focus from the app whose text is selected.
                 if (reason !== SystemTrayIcon.Context) {
                     mainWindow.showMainWindow()
                 }
             }
-
-
         }
 
-        // 页面切换容器：仅作为两页的宿主，无滑动手势，StackLayout 语义更准确
         StackLayout {
             id: pageStack
             currentIndex: 0
             anchors.fill: parent
-            AppView{
-                id:appView
+
+            AppView {
+                id: appView
+                cornerRadius: windowFrame.radius
                 onCancelPendingSelection: selectionTextProvider.cancelRequest()
+                onDragStarted: function(gx, gy) { mainWindow.beginWindowDrag(gx, gy) }
+                onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }
+                onDragEnded: mainWindow.finishWindowDrag()
+                onDragCanceled: mainWindow.cancelWindowDrag()
                 onSettingClicked: {
                     settingView.reload()
                     pageStack.currentIndex = 1
                 }
-                onCloseRequested: {
-                    closeWindowAnimation.start()
-                }
             }
-            SettingView{
-                id:settingView
+
+            SettingView {
+                id: settingView
+                cornerRadius: windowFrame.radius
                 shortcutRegistrar: shortcutRegistrar
                 hotkeysSupported: shortcutManager.hotkeysSupported
+                onDragStarted: function(gx, gy) { mainWindow.beginWindowDrag(gx, gy) }
+                onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }
+                onDragEnded: mainWindow.finishWindowDrag()
+                onDragCanceled: mainWindow.cancelWindowDrag()
                 onBackClicked: {
                     settingView.flushPendingSave()
                     pageStack.currentIndex = 0
@@ -493,36 +569,112 @@ Window {
             }
         }
 
-        // 置顶按钮：窗口级 chrome，固定在窗口左上角，翻译页与设置页共用同一枚
-        // 按钮（页面内不再有副本，切换页面/滚动时它也不会移动）。状态唯一来源
-        // 是 mainWindow.pinned，图标随其派生。
-        Image {
+        // Window-level top-left pin toggle (shared by translation & settings pages).
+        ToolIconButton {
             id: pinButton
             z: 20
-            width: 22
-            height: 22
             anchors.left: parent.left
             anchors.top: parent.top
-            anchors.leftMargin: 16
-            anchors.topMargin: 15
-            opacity: pinArea.containsMouse ? 1.0 : 0.85
-            Behavior on opacity {
-                NumberAnimation { duration: 80 }
+            anchors.leftMargin: 6
+            anchors.topMargin: 5
+            iconName: mainWindow.pinned ? "pin-filled" : "pin"
+            active: mainWindow.pinned
+            text: mainWindow.pinned ? I18n.t("Unpin window") : I18n.t("Pin window")
+            tooltipText: text
+            onClicked: mainWindow.setPinned(!mainWindow.pinned)
+        }
+
+        // Window-level top-right close button (sole close chrome across all pages).
+        ToolIconButton {
+            id: windowCloseButton
+            z: 20
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.rightMargin: 6
+            anchors.topMargin: 5
+            iconName: "close"
+            iconSize: 13
+            dangerHover: true
+            text: I18n.t("Close")
+            tooltipText: I18n.t("Close")
+            onClicked: closeWindowAnimation.start()
+        }
+
+        // Subtle outer border (skipped on Win11 where DWM renders a native
+        // rounded border + drop shadow).
+        Rectangle {
+            z: 50
+            anchors.fill: parent
+            radius: windowFrame.radius
+            color: "transparent"
+            border.width: windowDismiss.usesNativeBorder ? 0 : 1
+            border.color: ThemeColors.borderStrong
+        }
+
+        // 8-way resize handles (native on Windows/Wayland/X11, manual
+        // global-coordinate fallback on macOS and WMs without system resize).
+        // Top corners stay within 5x5 so pinButton and windowCloseButton stay
+        // completely unobstructed.
+        Item {
+            id: resizeHandles
+            z: 60
+            anchors.fill: parent
+            readonly property int edge: 4
+            readonly property int topCorner: 5
+            readonly property int bottomCorner: 10
+
+            ResizeHandle {
+                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                anchors.leftMargin: resizeHandles.topCorner; anchors.rightMargin: resizeHandles.topCorner
+                height: resizeHandles.edge
+                cursorShape: Qt.SizeVerCursor
+                edges: Qt.TopEdge
             }
-            source: mainWindow.pinned ? "qrc:///res/thumbtack_yes.png" : "qrc:///res/thumbtack_no.png"
-            Accessible.role: Accessible.Button
-            Accessible.name: mainWindow.pinned ? I18n.t("Unpin window") : I18n.t("Pin window")
-            Accessible.onPressAction: mainWindow.setPinned(!mainWindow.pinned)
-            MouseArea {
-                id: pinArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: mainWindow.setPinned(!mainWindow.pinned)
+            ResizeHandle {
+                anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                anchors.leftMargin: resizeHandles.bottomCorner; anchors.rightMargin: resizeHandles.bottomCorner
+                height: resizeHandles.edge
+                cursorShape: Qt.SizeVerCursor
+                edges: Qt.BottomEdge
+            }
+            ResizeHandle {
+                anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                anchors.topMargin: resizeHandles.topCorner; anchors.bottomMargin: resizeHandles.bottomCorner
+                width: resizeHandles.edge
+                cursorShape: Qt.SizeHorCursor
+                edges: Qt.LeftEdge
+            }
+            ResizeHandle {
+                anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom
+                anchors.topMargin: resizeHandles.topCorner; anchors.bottomMargin: resizeHandles.bottomCorner
+                width: resizeHandles.edge
+                cursorShape: Qt.SizeHorCursor
+                edges: Qt.RightEdge
+            }
+            ResizeHandle {
+                anchors.left: parent.left; anchors.top: parent.top
+                width: resizeHandles.topCorner; height: resizeHandles.topCorner
+                cursorShape: Qt.SizeFDiagCursor
+                edges: Qt.TopEdge | Qt.LeftEdge
+            }
+            ResizeHandle {
+                anchors.right: parent.right; anchors.top: parent.top
+                width: resizeHandles.topCorner; height: resizeHandles.topCorner
+                cursorShape: Qt.SizeBDiagCursor
+                edges: Qt.TopEdge | Qt.RightEdge
+            }
+            ResizeHandle {
+                anchors.left: parent.left; anchors.bottom: parent.bottom
+                width: resizeHandles.bottomCorner; height: resizeHandles.bottomCorner
+                cursorShape: Qt.SizeBDiagCursor
+                edges: Qt.BottomEdge | Qt.LeftEdge
+            }
+            ResizeHandle {
+                anchors.right: parent.right; anchors.bottom: parent.bottom
+                width: resizeHandles.bottomCorner; height: resizeHandles.bottomCorner
+                cursorShape: Qt.SizeFDiagCursor
+                edges: Qt.BottomEdge | Qt.RightEdge
             }
         }
     }
-
-
-
 }

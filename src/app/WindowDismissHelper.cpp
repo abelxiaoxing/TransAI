@@ -9,6 +9,11 @@
 // <QGuiApplication> already pulls in qguiapplication_platform.h, which
 // declares QNativeInterface::QX11Application.
 #include <X11/Xlib.h>
+#elif defined(Q_OS_WIN)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #endif
 
 namespace {
@@ -20,6 +25,67 @@ constexpr qint64 kPointerLeaveGraceMs = 300;
 WindowDismissHelper::WindowDismissHelper(QObject *parent)
     : QObject(parent)
 {
+}
+
+bool WindowDismissHelper::useTransparentRoundedWindow() const
+{
+    const QString platform = QGuiApplication::platformName();
+    return platform.startsWith(QLatin1String("wayland")) || platform == QLatin1String("cocoa");
+}
+
+void WindowDismissHelper::applyFramelessWindowStyle(QWindow *window)
+{
+#if defined(Q_OS_WIN)
+    if (!window || QGuiApplication::platformName() != QLatin1String("windows")) {
+        return;
+    }
+    // Avoid forcing eager native HWND creation while the window is hidden
+    // (e.g. --background startup); QEvent::Show will apply the style on map.
+    if (!window->isVisible() && !window->handle()) {
+        return;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) {
+        return;
+    }
+    // Resolve dwmapi once so no extra link library is required and older
+    // Windows 10 builds degrade cleanly when Win11 attributes are unsupported.
+    using DwmSetWindowAttributeFn = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+    static const DwmSetWindowAttributeFn setAttr = []() -> DwmSetWindowAttributeFn {
+        HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
+        if (!dwm) {
+            dwm = LoadLibraryW(L"dwmapi.dll");
+        }
+        return dwm ? reinterpret_cast<DwmSetWindowAttributeFn>(
+            GetProcAddress(dwm, "DwmSetWindowAttribute")) : nullptr;
+    }();
+    if (!setAttr) {
+        return;
+    }
+
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    constexpr DWORD kDwmwaBorderColor = 34;
+    constexpr DWORD kDwmwcpRound = 2;
+
+    const BOOL darkMode = TRUE;
+    setAttr(hwnd, kDwmwaUseImmersiveDarkMode, &darkMode, sizeof(darkMode));
+
+    const DWORD cornerPref = kDwmwcpRound;
+    const HRESULT rounded = setAttr(hwnd, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
+
+    // Matches the graphite frame outline (#2B303B in COLORREF 0x00BBGGRR order).
+    const COLORREF borderColor = RGB(0x2B, 0x30, 0x3B);
+    const HRESULT bordered = setAttr(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
+
+    const bool nativeBorder = SUCCEEDED(rounded) && SUCCEEDED(bordered);
+    if (m_usesNativeBorder != nativeBorder) {
+        m_usesNativeBorder = nativeBorder;
+        emit usesNativeBorderChanged();
+    }
+#else
+    Q_UNUSED(window);
+#endif
 }
 
 bool WindowDismissHelper::shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const
@@ -78,6 +144,9 @@ void WindowDismissHelper::trackWindow(QWindow *window)
 {
     if (window) {
         window->installEventFilter(this);
+        if (window->isVisible()) {
+            applyFramelessWindowStyle(window);
+        }
     }
 }
 
@@ -96,6 +165,11 @@ bool WindowDismissHelper::eventFilter(QObject *watched, QEvent *event)
     case QEvent::TouchBegin:
     case QEvent::TabletPress:
         m_lastWindowPressMs = QDateTime::currentMSecsSinceEpoch();
+        break;
+    case QEvent::Show:
+        if (auto *window = qobject_cast<QWindow *>(watched)) {
+            applyFramelessWindowStyle(window);
+        }
         break;
     default:
         break;

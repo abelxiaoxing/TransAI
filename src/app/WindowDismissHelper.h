@@ -19,13 +19,29 @@
 class WindowDismissHelper : public QObject
 {
     Q_OBJECT
+    // Wayland and macOS compositors reliably render ARGB transparent windows,
+    // letting QML draw smooth rounded corners without black corner artifacts.
+    // Windows uses opaque surfaces + native Win11 DWM rounding/shadow instead;
+    // X11/offscreen stay opaque so unmanaged displays never show black corners.
+    Q_PROPERTY(bool useTransparentRoundedWindow READ useTransparentRoundedWindow CONSTANT)
+    // True once Windows 11 DWM rounded corners + border color are applied, so
+    // QML skips drawing a duplicate square 1px border that would clip corners.
+    Q_PROPERTY(bool usesNativeBorder READ usesNativeBorder NOTIFY usesNativeBorderChanged)
+
 public:
     explicit WindowDismissHelper(QObject *parent = nullptr);
+
+    bool useTransparentRoundedWindow() const;
+    bool usesNativeBorder() const { return m_usesNativeBorder; }
 
     // msecsSincePointerLeave: milliseconds since the pointer last left the
     // window surface, or -1 when it has not left since the window was shown.
     Q_INVOKABLE bool shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const;
     Q_INVOKABLE void ensureWindowVisible(QWindow *window) const;
+    // Applies platform-native frameless polish (currently Windows 11 DWM
+    // dark mode, rounded corners, shadow and subtle border color). Safe to
+    // call repeatedly (e.g. after show or flags updates) and a no-op elsewhere.
+    Q_INVOKABLE void applyFramelessWindowStyle(QWindow *window);
 
     // --- Click-outside correlation for the evdev GlobalClickMonitor path ---
     // The evdev press only tells us a physical click happened; whether it
@@ -40,11 +56,15 @@ public:
     // compositor-forwarded window event) and then consults this.
     Q_INVOKABLE qint64 msecsSinceLastWindowPress() const;
 
+signals:
+    void usesNativeBorderChanged();
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     qint64 m_lastWindowPressMs = -1;
+    bool m_usesNativeBorder = false;
 
 #if defined(Q_OS_LINUX)
     static bool leftButtonPressedX11();
