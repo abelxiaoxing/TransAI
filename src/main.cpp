@@ -45,7 +45,10 @@ int main(int argc, char *argv[])
     QNetworkProxyFactory::setUseSystemConfiguration(true);
     // Keep the original AppConfigLocation (~/.config/TransAI on Linux).
     // Adding an organization name would silently select a new settings folder.
-    app.setWindowIcon(QIcon("qrc:///res/logo/logo.ico"));
+    QIcon appIcon;
+    appIcon.addFile(QStringLiteral("qrc:///res/logo/logo.ico"));
+    appIcon.addFile(QStringLiteral("qrc:///res/logo/logo.png"));
+    app.setWindowIcon(appIcon);
 
     #ifdef APP_VERSION
     app.setApplicationVersion(APP_VERSION);

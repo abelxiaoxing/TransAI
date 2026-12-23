@@ -29,5 +29,6 @@
         <file>res/logo/logo.png</file>
         <file>qml/GTextEdit.qml</file>
         <file>res/tray.png</file>
+        <file>res/tray-color.png</file>
     </qresource>
 </RCC>

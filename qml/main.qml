@@ -545,7 +545,7 @@ Window {
         SystemTrayIcon {
             id: trayIcon
             visible: true
-            icon.source: Qt.platform.os === "macos" ? "qrc:///res/tray.png" : "qrc:///res/logo/logo.png"
+            icon.source: Qt.platform.os === "macos" ? "qrc:///res/tray.png" : "qrc:///res/tray-color.png"
 
             menu: Menu {
                 MenuItem {
