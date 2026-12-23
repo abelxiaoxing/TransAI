@@ -32,10 +32,10 @@ DefaultDirName={autopf}\TransAI
 DefaultGroupName=TransAI
 UsePreviousAppDir=yes
 DisableProgramGroupPage=yes
-; User-level installation by default (%LOCALAPPDATA%\Programs\TransAI) so both
-; initial setup and one-click in-app auto-updates work smoothly without UAC friction.
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+; Always install for all users (C:\Program Files\TransAI) without showing the
+; "Install for me only / Install for all users" prompt.
+PrivilegesRequired=admin
+UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=..\res\logo\logo.ico
@@ -78,9 +78,35 @@ Name: "{autoprograms}\TransAI"; Filename: "{app}\TransAI.exe"
 Name: "{autodesktop}\TransAI"; Filename: "{app}\TransAI.exe"; Tasks: desktopicon
 
 [Registry]
-; Matches AutoStartManager's HKCU Run registration format ("<path>" --background).
+; Matches AutoStartManager's HKCU Run registration format ("<path>" --background)
+; so the in-app Settings toggle remains in sync without needing elevation.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TransAI"; ValueData: """{app}\TransAI.exe"" --background"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-; Skipped during silent auto-update (/VERYSILENT), where the updater script relaunches TransAI.
-Filename: "{app}\TransAI.exe"; Description: "{cm:LaunchProgram,TransAI}"; Flags: nowait postinstall skipifsilent
+; Skipped during silent auto-update (/VERYSILENT), where the updater script relaunches TransAI
+; at normal user privilege.
+Filename: "{app}\TransAI.exe"; Description: "{cm:LaunchProgram,TransAI}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+
+[Code]
+procedure CloseRunningTransAI();
+var
+  ResultCode: Integer;
+begin
+  // Tray-resident Qt apps often have no visible top-level window, so Restart Manager
+  // alone may not terminate them quickly. Force-close any running TransAI.exe before
+  // copying or removing files so upgrades/uninstalls never hit locked-file prompts.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM TransAI.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningTransAI();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseRunningTransAI();
+  Result := True;
+end;
