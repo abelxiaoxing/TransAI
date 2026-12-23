@@ -24,6 +24,8 @@ def sha256_file(path: pathlib.Path) -> str:
 
 def classify_asset(filename: str) -> tuple[str, str] | None:
     lower = filename.lower()
+    if lower.endswith("-win64-setup.exe") or ("win" in lower and lower.endswith(".exe")):
+        return ("windows-x64", "exe")
     if lower.endswith("-win64.zip"):
         return ("windows-x64", "zip")
     if lower.endswith("-linux-x86_64.appimage"):
@@ -75,6 +77,9 @@ def main() -> int:
         digest = sha256_file(entry)
         size = entry.stat().st_size
         checksum_lines.append(f"{digest}  {entry.name}")
+        # Prefer Windows .exe installer over .zip if both are present in dist_dir.
+        if key in assets and assets[key]["kind"] == "exe" and kind != "exe":
+            continue
         assets[key] = {
             "name": entry.name,
             "url": f"{base_download}/{entry.name}",

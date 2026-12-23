@@ -148,23 +148,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build -j4
 
-      - name: Package
+      - name: Package & verify Windows installer (.exe)
         shell: pwsh
         run: |
-          ./scripts/windows-mingw-publish.ps1 `
-            -archiveName "TransAI-${env:TAG}-win64" `
-            -targetName TransAI.exe `
-            -Qt6_DIR $env:QT_ROOT_DIR
+          ./scripts/windows-installer-publish.ps1 `
+            -Tag "$env:TAG" `
+            -OutputDir "dist" `
+            -TargetName TransAI.exe `
+            -Qt6_DIR $env:QT_ROOT_DIR `
+            -SmokeTest
 
-      - name: Verify and smoke-test the extracted Windows archive
-        shell: pwsh
-        run: ./scripts/verify-windows-archive.ps1 -Archive "TransAI-${env:TAG}-win64.zip" -SmokeTest
-
-      - name: Upload zip
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: windows-zip
-          path: TransAI-*-win64.zip
+          name: windows-installer
+          path: dist/TransAI-*-win64-setup.exe
           if-no-files-found: error
 
   macos:

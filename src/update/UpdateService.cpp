@@ -581,7 +581,7 @@ void UpdateService::startUpdate()
         setState(Error);
         return;
     }
-    if (!m_canSelfUpdate) {
+    if (!m_canSelfUpdate && m_selectedAsset.kind != QLatin1String("exe")) {
         setError(QStringLiteral("TransAI cannot write to its installation folder. Download the update manually from the release page."));
         setState(Error);
         return;
@@ -825,6 +825,78 @@ bool UpdateService::launchPlatformUpdater(const QString& packagePath, QString* e
     const qint64 pid = QCoreApplication::applicationPid();
 #ifdef Q_OS_WIN
     const QString workDir = updateWorkDir();
+    const QString targetDir = m_installTarget;
+
+    // Standard Windows installer (.exe built with Inno Setup): run unattended
+    // silent upgrade into the current installation directory and relaunch.
+    if (m_selectedAsset.kind == QLatin1String("exe")) {
+        // Rename `.part` to a proper `.exe` filename before invoking it.
+        const QString installerPath = QDir(workDir).filePath(
+            QStringLiteral("TransAI-update-%1.exe").arg(pid));
+        QFile::remove(installerPath);
+        if (!QFile::rename(packagePath, installerPath)) {
+            if (!QFile::copy(packagePath, installerPath)) {
+                if (error) {
+                    *error = QStringLiteral("Could not prepare Windows installer for execution");
+                }
+                return false;
+            }
+            QFile::remove(packagePath);
+        }
+
+        const QString scriptPath = QDir(workDir).filePath(
+            QStringLiteral("apply-update-%1.cmd").arg(pid));
+        const QString scriptContent = QStringLiteral(
+            "@echo off\r\n"
+            "chcp 65001 >nul\r\n"
+            "setlocal\r\n"
+            "set \"OLD_PID=%1\"\r\n"
+            "set \"PKG=%2\"\r\n"
+            "set \"DST=%3\"\r\n"
+            "set /a TRIES=0\r\n"
+            ":wait_loop\r\n"
+            "tasklist /FI \"PID eq %OLD_PID%\" /FO CSV /NH 2>nul | find \"\"\"%OLD_PID%\"\"\" >nul\r\n"
+            "if errorlevel 1 goto run_setup\r\n"
+            "set /a TRIES+=1\r\n"
+            "if %TRIES% GEQ 20 goto run_setup\r\n"
+            "ping -n 2 127.0.0.1 >nul\r\n"
+            "goto wait_loop\r\n"
+            ":run_setup\r\n"
+            "\"%PKG%\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SP- /DIR=\"%DST%\"\r\n"
+            "if errorlevel 1 exit /b 1\r\n"
+            "start \"\" \"%DST%\\TransAI.exe\"\r\n"
+            "del /f /q \"%PKG%\" >nul 2>&1\r\n"
+            "del /f /q \"%~f0\" >nul 2>&1\r\n")
+            .arg(QString::number(pid),
+                 escapeCmdPath(installerPath),
+                 escapeCmdPath(targetDir));
+
+        QSaveFile scriptFile(scriptPath);
+        if (!scriptFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            QFile::remove(installerPath);
+            if (error) {
+                *error = QStringLiteral("Could not create Windows updater script");
+            }
+            return false;
+        }
+        scriptFile.write(scriptContent.toUtf8());
+        if (!scriptFile.commit()) {
+            QFile::remove(installerPath);
+            if (error) {
+                *error = QStringLiteral("Could not save Windows updater script");
+            }
+            return false;
+        }
+
+        if (!spawnHiddenCmdScript(scriptPath, error)) {
+            QFile::remove(scriptPath);
+            QFile::remove(installerPath);
+            return false;
+        }
+        return true;
+    }
+
+    // Portable ZIP archive fallback.
     const QString stagingDir = QDir(workDir).filePath(
         QStringLiteral("staging-%1").arg(QUuid::createUuid().toString(QUuid::Id128)));
     if (!extractZipWindows(packagePath, stagingDir, error)) {
@@ -842,7 +914,6 @@ bool UpdateService::launchPlatformUpdater(const QString& packagePath, QString* e
 
     const QString scriptPath = QDir(workDir).filePath(
         QStringLiteral("apply-update-%1.cmd").arg(pid));
-    const QString targetDir = m_installTarget;
     // Note: QString::arg only substitutes %1..%5; single %VAR% stays literal
     // for cmd.exe environment expansion.
     const QString scriptContent = QStringLiteral(

@@ -91,6 +91,11 @@ bool isValidSha256Hex(const QString& value)
 QString inferAssetKeyFromFilename(const QString& name, QString* kindOut)
 {
     const QString lower = name.toLower();
+    if (lower.endsWith(QStringLiteral("-win64-setup.exe"))
+        || (lower.contains(QStringLiteral("win")) && lower.endsWith(QStringLiteral(".exe")))) {
+        if (kindOut) *kindOut = QStringLiteral("exe");
+        return QStringLiteral("windows-x64");
+    }
     if (lower.endsWith(QStringLiteral("-win64.zip")) || (lower.contains(QStringLiteral("win")) && lower.endsWith(QStringLiteral(".zip")))) {
         if (kindOut) *kindOut = QStringLiteral("zip");
         return QStringLiteral("windows-x64");
@@ -329,6 +334,11 @@ bool parseGitHubReleaseApiJson(const QByteArray& data, UpdateRelease* out, QStri
         asset.url = downloadUrl;
         asset.size = static_cast<qint64>(item.value(QStringLiteral("size")).toDouble(0));
         asset.kind = kind;
+        // Prefer the Windows .exe installer over a .zip archive when both exist.
+        if (rel.assets.contains(key) && rel.assets.value(key).kind == QLatin1String("exe")
+            && asset.kind != QLatin1String("exe")) {
+            continue;
+        }
         rel.assets.insert(key, asset);
     }
 
@@ -475,7 +485,14 @@ bool validatePackageHeader(const QString& filePath, const QString& kind, QString
     }
     const QByteArray head = file.read(4);
     const QString lowerKind = kind.trimmed().toLower();
-    if (lowerKind == QLatin1String("zip")) {
+    if (lowerKind == QLatin1String("exe")) {
+        if (head.size() < 2 || head[0] != 'M' || head[1] != 'Z') {
+            if (error) {
+                *error = QStringLiteral("Downloaded file is not a valid Windows installer");
+            }
+            return false;
+        }
+    } else if (lowerKind == QLatin1String("zip")) {
         if (head.size() < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != '\x03' || head[3] != '\x04') {
             if (error) {
                 *error = QStringLiteral("Downloaded file is not a valid ZIP archive");

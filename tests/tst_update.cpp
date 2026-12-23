@@ -167,6 +167,41 @@ private slots:
 
         QVERIFY2(UpdateLogic::verifyDownloadedPackage(
             goodPath, QStringLiteral("zip"), sha256Hex(goodZip), goodZip.size(), &err), qPrintable(err));
+
+        // Windows .exe installer header (MZ) verification + HTML rejection.
+        const QByteArray fakeExe = QByteArrayLiteral("MZ\x90\x00transai-inno-setup-payload");
+        const QString exePath = QDir(temp.path()).filePath(QStringLiteral("setup.exe"));
+        {
+            QFile f(exePath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(fakeExe);
+        }
+        QVERIFY2(UpdateLogic::verifyDownloadedPackage(
+            exePath, QStringLiteral("exe"), sha256Hex(fakeExe), fakeExe.size(), &err), qPrintable(err));
+        QVERIFY(!UpdateLogic::verifyDownloadedPackage(
+            htmlPath, QStringLiteral("exe"), sha256Hex("<html><body>502 Bad Gateway</body></html>"), 0, &err));
+        QVERIFY(err.contains(QStringLiteral("installer")));
+
+        // GitHub API fallback prefers win64-setup.exe over win64.zip.
+        const QByteArray apiJson = QJsonDocument(QJsonObject{
+            {"tag_name", "v1.2.0"},
+            {"assets", QJsonArray{
+                QJsonObject{
+                    {"name", "TransAI-v1.2.0-win64.zip"},
+                    {"browser_download_url", "https://github.com/abelxiaoxing/TransAI/releases/download/v1.2.0/TransAI-v1.2.0-win64.zip"},
+                    {"size", 50000000}
+                },
+                QJsonObject{
+                    {"name", "TransAI-v1.2.0-win64-setup.exe"},
+                    {"browser_download_url", "https://github.com/abelxiaoxing/TransAI/releases/download/v1.2.0/TransAI-v1.2.0-win64-setup.exe"},
+                    {"size", 28000000}
+                }
+            }}
+        }).toJson(QJsonDocument::Compact);
+        UpdateLogic::UpdateRelease apiRel;
+        QVERIFY2(UpdateLogic::parseGitHubReleaseApiJson(apiJson, &apiRel, &err), qPrintable(err));
+        QCOMPARE(apiRel.assets.value(QStringLiteral("windows-x64")).kind, QStringLiteral("exe"));
+        QCOMPARE(apiRel.assets.value(QStringLiteral("windows-x64")).name, QStringLiteral("TransAI-v1.2.0-win64-setup.exe"));
     }
 
     void locateExtractedPayloadFindsNestedOrFlatRoot()

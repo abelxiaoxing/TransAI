@@ -224,6 +224,8 @@ QtObject {
         "Mirror returned an unexpected error page": "镜像节点返回了错误页面",
         "Mirror returned an invalid response": "镜像节点返回了无效响应",
         "Failed to write downloaded update to disk": "写入更新包到磁盘失败",
+        "Downloaded file is not a valid Windows installer": "下载的文件不是有效的 Windows 安装程序",
+        "Could not prepare Windows installer for execution": "无法准备 Windows 更新安装程序",
         "Downloaded file is not a valid ZIP archive": "下载的文件不是有效的 ZIP 压缩包",
         "Downloaded file is not a valid AppImage binary": "下载的文件不是有效的 AppImage 程序",
         "Downloaded file is not a valid tar.gz archive": "下载的文件不是有效的 tar.gz 压缩包",

@@ -110,16 +110,16 @@
 
 | 平台 | 推荐安装包 | 形态说明 | 一键自动更新 |
 |:---|:---|:---|:---:|
-| **Windows 10 / 11 (x64)** | `TransAI-v1.0.0-win64.zip` | 绿色便携版，完整解压即用 | ✅ 支持 |
+| **Windows 10 / 11 (x64)** | `TransAI-v1.0.0-win64-setup.exe` | 标准安装程序（中文向导，免管理员一键安装） | ✅ 支持 |
 | **Linux (x86_64) — 推荐** | `TransAI-v1.0.0-linux-x86_64.AppImage` | 单文件自包含，兼容 Ubuntu 24.04+ / Debian / Fedora / Arch 等 | ✅ 支持 |
 | **Linux (x86_64) — 压缩包** | `TransAI-v1.0.0-linux-x86_64.tar.gz` | 自包含目录版（适合无 FUSE 环境） | ✅ 支持 |
 | **macOS** | *后续版本提供* | 当前支持从源码构建（内置系统 Vision OCR） | 规划中 |
 
 ### 🪟 Windows 使用方式
 
-1. 下载 `TransAI-v1.0.0-win64.zip` 并**完整解压**到可写目录（例如 `D:\Apps\TransAI`，请勿只单独复制 `TransAI.exe`）。
-2. 双击运行 **`TransAI.exe`**，程序会出现在桌面并常驻系统托盘。
-3. 推荐进入 **设置 → 常规** 开启 **「开机自启动」**，开机后自动静默驻留托盘，随时按下快捷键即可翻译。
+1. 下载并双击运行 **`TransAI-v1.0.0-win64-setup.exe`**，按中文安装向导完成安装（默认安装到用户目录，无需管理员权限，自动创建开始菜单/桌面快捷方式）。
+2. 启动 **TransAI**，推荐在安装向导或 **设置 → 常规** 中开启 **「开机自启动」**，开机自动静默驻留系统托盘。
+3. 后续有新版本时，打开软件即可弹窗提醒，点击「立即更新」自动静默下载校验并覆盖重启。
 
 ### 🐧 Linux 使用方式
 
@@ -213,9 +213,8 @@ cmake -S . -B build -G 'MinGW Makefiles' "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" 
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 
-# 打包为绿色便携 ZIP 并执行校验
-./scripts/windows-mingw-publish.ps1 -archiveName TransAI-v1.0.0-win64 -targetName TransAI.exe -Qt6_DIR $env:QT_ROOT_DIR
-./scripts/verify-windows-archive.ps1 -Archive TransAI-v1.0.0-win64.zip
+# 打包为 Windows .exe 安装程序（需安装 Inno Setup 6）
+./scripts/windows-installer-publish.ps1 -Tag v1.0.0 -OutputDir dist -Qt6_DIR $env:QT_ROOT_DIR
 ```
 
 </details>
