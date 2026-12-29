@@ -16,7 +16,6 @@ Rectangle {
     property string errorText: ""
     property string beforeRecording: ""
     property bool recordingAccepted: false
-    property bool hotkeysSupported: true
     signal edited()
 
     function keyNameFromEvent(event) {
@@ -50,7 +49,7 @@ Rectangle {
             return ""
         }
 
-        var isFunctionKey = keyName.charAt(0) === "F"
+        var isFunctionKey = keyName.length > 1 && keyName.charAt(0) === "F"
         if (parts.length === 0 && !isFunctionKey) {
             return ""
         }
@@ -62,12 +61,11 @@ Rectangle {
     radius: recorder.cornerRadius
     border.width: 1
     border.color: activeFocus ? ThemeColors.borderActive
-                : (recorderHover.containsMouse && hotkeysSupported ? ThemeColors.borderStrong : ThemeColors.border)
-    opacity: hotkeysSupported ? 1.0 : 0.48
+                : (recorderHover.containsMouse ? ThemeColors.borderStrong : ThemeColors.border)
 
     Accessible.role: Accessible.Button
     Accessible.name: recorder.shortcut.length > 0 ? recorder.shortcut : I18n.t("Click to record a shortcut")
-    Accessible.onPressAction: if (recorder.hotkeysSupported) { recorder.forceActiveFocus() }
+    Accessible.onPressAction: recorder.forceActiveFocus()
 
     onActiveFocusChanged: {
         if (activeFocus) {
@@ -118,7 +116,7 @@ Rectangle {
 
         Text {
             visible: recorder.shortcut.length === 0 && !recorder.activeFocus
-            text: recorder.hotkeysSupported ? I18n.t("Click to record a shortcut") : I18n.t("Unavailable on this platform")
+            text: I18n.t("Click to record a shortcut")
             color: ThemeColors.subtleForeground
             font.pixelSize: recorder.fontSizeSmall
             anchors.verticalCenter: parent.verticalCenter
@@ -161,9 +159,6 @@ Rectangle {
                 var reason = recorder.registrar.lastError !== undefined ? recorder.registrar.lastError : ""
                 recorder.errorText = reason.length > 0 ? reason
                     : I18n.t("Couldn't register '%1'. It may be reserved by the system or another app.", shortcut)
-                if (recorder.beforeRecording.length > 0) {
-                    recorder.registrar.setShortcut(recorder.actionId, recorder.beforeRecording)
-                }
                 recorder.focus = false
                 event.accepted = true
                 return
@@ -181,12 +176,8 @@ Rectangle {
         id: recorderHover
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: recorder.hotkeysSupported ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: {
-            if (recorder.hotkeysSupported) {
-                recorder.forceActiveFocus()
-            }
-        }
+        cursorShape: Qt.PointingHandCursor
+        onClicked: recorder.forceActiveFocus()
     }
 
     ToolIconButton {
@@ -194,7 +185,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
-        visible: recorder.hotkeysSupported && !recorder.activeFocus && recorder.shortcut.length > 0
+        visible: !recorder.activeFocus && recorder.shortcut.length > 0
         width: 24
         height: 24
         iconSize: 11

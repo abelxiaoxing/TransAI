@@ -90,6 +90,7 @@ Popup {
         }
 
         Text {
+            id: clearError
             visible: popup.clearFailed
             width: contentColumn.width
             text: I18n.t("Could not clear history. Check disk space and file permissions.")
@@ -113,7 +114,10 @@ Popup {
             id: entryList
             visible: translationHistory.entries.length > 0
             width: contentColumn.width
-            height: Math.min(contentHeight, popup.parent ? Math.max(120, popup.parent.height - 130) : contentHeight)
+            // Reserve the header, separator and optional wrapped error even
+            // when the translator is at its compact minimum height.
+            height: Math.min(contentHeight, popup.parent ? Math.max(0, popup.parent.height - 121
+                        - (clearError.visible ? clearError.height + contentColumn.spacing : 0)) : contentHeight)
             clip: true
             spacing: 5
             boundsBehavior: Flickable.StopAtBounds

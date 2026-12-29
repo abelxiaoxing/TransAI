@@ -9,11 +9,15 @@
 // <QGuiApplication> already pulls in qguiapplication_platform.h, which
 // declares QNativeInterface::QX11Application.
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#elif defined(Q_OS_MACOS)
+bool installMacBackdrop(QWindow *window);
 #elif defined(Q_OS_WIN)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <dwmapi.h>
 #endif
 
 namespace {
@@ -33,35 +37,35 @@ bool WindowDismissHelper::useTransparentRoundedWindow() const
     return platform.startsWith(QLatin1String("wayland")) || platform == QLatin1String("cocoa");
 }
 
+QRect WindowDismissHelper::availableGeometry(QWindow *window) const
+{
+    const auto *screen = window && window->screen() ? window->screen() : QGuiApplication::primaryScreen();
+    return screen ? screen->availableGeometry() : QRect();
+}
+
+void WindowDismissHelper::setWindowGeometry(QWindow *window, const QRect &geometry) const
+{
+    if (!window || geometry.isEmpty()) return;
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+        window->resize(geometry.size());
+    } else {
+        window->setGeometry(geometry);
+    }
+}
+
 void WindowDismissHelper::applyFramelessWindowStyle(QWindow *window)
 {
+    if (!window || !window->isVisible()) return;
+    bool glass = false;
 #if defined(Q_OS_WIN)
-    if (!window || QGuiApplication::platformName() != QLatin1String("windows")) {
-        return;
-    }
-    // Avoid forcing eager native HWND creation while the window is hidden
-    // (e.g. --background startup); QEvent::Show will apply the style on map.
-    if (!window->isVisible() && !window->handle()) {
+    if (QGuiApplication::platformName() != QLatin1String("windows")) {
         return;
     }
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
     if (!hwnd) {
         return;
     }
-    // Resolve dwmapi once so no extra link library is required and older
-    // Windows 10 builds degrade cleanly when Win11 attributes are unsupported.
-    using DwmSetWindowAttributeFn = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
-    static const DwmSetWindowAttributeFn setAttr = []() -> DwmSetWindowAttributeFn {
-        HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
-        if (!dwm) {
-            dwm = LoadLibraryW(L"dwmapi.dll");
-        }
-        return dwm ? reinterpret_cast<DwmSetWindowAttributeFn>(
-            GetProcAddress(dwm, "DwmSetWindowAttribute")) : nullptr;
-    }();
-    if (!setAttr) {
-        return;
-    }
+    const auto setAttr = DwmSetWindowAttribute;
 
     constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
     constexpr DWORD kDwmwaWindowCornerPreference = 33;
@@ -74,8 +78,13 @@ void WindowDismissHelper::applyFramelessWindowStyle(QWindow *window)
     const DWORD cornerPref = kDwmwcpRound;
     const HRESULT rounded = setAttr(hwnd, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
 
-    // Matches the graphite frame outline (#2B303B in COLORREF 0x00BBGGRR order).
-    const COLORREF borderColor = RGB(0x2B, 0x30, 0x3B);
+    // Windows 11 22H2+: DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW.
+    // Older builds reject the attribute; keep the QML canvas opaque there.
+    constexpr DWORD acrylic = 3;
+    const MARGINS fullClient = {-1, -1, -1, -1};
+    glass = SUCCEEDED(setAttr(hwnd, 38, &acrylic, sizeof(acrylic)))
+        && SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd, &fullClient));
+    const COLORREF borderColor = RGB(0x48, 0x59, 0x70);
     const HRESULT bordered = setAttr(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
 
     const bool nativeBorder = SUCCEEDED(rounded) && SUCCEEDED(bordered);
@@ -83,9 +92,30 @@ void WindowDismissHelper::applyFramelessWindowStyle(QWindow *window)
         m_usesNativeBorder = nativeBorder;
         emit usesNativeBorderChanged();
     }
-#else
-    Q_UNUSED(window);
+#elif defined(Q_OS_MACOS)
+    if (QGuiApplication::platformName() == QLatin1String("cocoa")) glass = installMacBackdrop(window);
+#elif defined(Q_OS_LINUX)
+    // KWin advertises this effect as a root property. Do not make the
+    // surface translucent on an X server without a supporting compositor.
+    if (auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
+        Display *display = x11->display();
+        const Atom blur = XInternAtom(display, "_KDE_NET_WM_BLUR_BEHIND_REGION", True);
+        Atom type = None;
+        int format = 0;
+        unsigned long count = 0, after = 0;
+        unsigned char *data = nullptr;
+        if (blur != None && XGetWindowProperty(display, DefaultRootWindow(display), blur, 0, 0, False,
+                AnyPropertyType, &type, &format, &count, &after, &data) == Success && type != None) {
+            XChangeProperty(display, window->winId(), blur, XA_CARDINAL, 32, PropModeReplace, nullptr, 0);
+            glass = true;
+        }
+        if (data) XFree(data);
+    }
 #endif
+    if (m_nativeGlass != glass) {
+        m_nativeGlass = glass;
+        emit nativeGlassChanged();
+    }
 }
 
 bool WindowDismissHelper::shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const
@@ -144,11 +174,37 @@ void WindowDismissHelper::trackWindow(QWindow *window)
 {
     if (window) {
         window->installEventFilter(this);
+#ifdef Q_OS_WIN
+        if (QGuiApplication::platformName() == QLatin1String("windows")) {
+            m_trackedWindow = window;
+            qApp->installNativeEventFilter(this);
+        }
+#endif
         if (window->isVisible()) {
             applyFramelessWindowStyle(window);
         }
     }
 }
+
+#ifdef Q_OS_WIN
+// Qt's Windows plugin posts WM_SYSCOMMAND and releases the mouse grab
+// before startSystemResize() returns. The QML press may already be canceled
+// when the actual resize begins. Only track the main HWND's native size loop.
+bool WindowDismissHelper::nativeEventFilter(const QByteArray& eventType, void* message, qintptr*)
+{
+    if (eventType != "windows_generic_MSG") return false;
+    const auto* msg = static_cast<const MSG*>(message);
+    if (msg->message != WM_SIZING && msg->message != WM_EXITSIZEMOVE) return false;
+    if (!m_trackedWindow || !m_trackedWindow->handle()
+        || reinterpret_cast<HWND>(m_trackedWindow->winId()) != msg->hwnd) return false;
+    const bool resizing = msg->message == WM_SIZING;
+    if (m_systemSizing != resizing) {
+        m_systemSizing = resizing;
+        emit systemSizingChanged();
+    }
+    return false;
+}
+#endif
 
 qint64 WindowDismissHelper::msecsSinceLastWindowPress() const
 {

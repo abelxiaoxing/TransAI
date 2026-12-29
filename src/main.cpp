@@ -62,27 +62,33 @@ int main(int argc, char *argv[])
     commandLine.addVersionOption();
     const QCommandLineOption translateSelectionOption(
         QStringList {"translate-selection"},
-        "Translate the current selection.");
+        "Translate the current selection or focus the input when nothing is selected.");
     const QCommandLineOption translateScreenshotOption(
         QStringList {"translate-screenshot"},
         "Select a screen region and translate it using the configured screenshot mode.");
+    const QCommandLineOption extractTextOption(
+        QStringList {"extract-text"},
+        "Extract and copy text from a screen region using local OCR without translation.");
     const QCommandLineOption backgroundOption(
         QStringList {"background"},
         "Start the application in the background.");
     commandLine.addOption(translateSelectionOption);
     commandLine.addOption(translateScreenshotOption);
+    commandLine.addOption(extractTextOption);
     commandLine.addOption(backgroundOption);
     commandLine.process(app);
 
-    const bool translateSelection = commandLine.isSet(translateSelectionOption);
-    const bool translateScreenshot = !translateSelection && commandLine.isSet(translateScreenshotOption);
-    const bool startHidden = translateSelection || translateScreenshot || commandLine.isSet(backgroundOption);
+    QString initialCommand;
+    for (const auto& option : {translateSelectionOption, translateScreenshotOption, extractTextOption}) {
+        if (commandLine.isSet(option)) {
+            initialCommand = option.names().first();
+            break;
+        }
+    }
+    const bool startHidden = !initialCommand.isEmpty() || commandLine.isSet(backgroundOption);
     // A second --background launch forwards "noop", which the running instance
     // simply swallows (its only purpose is to prove the socket is alive); a
     // plain launch forwards "show" to raise the existing window.
-    const QString initialCommand = translateSelection ? QStringLiteral("translate-selection")
-        : translateScreenshot ? QStringLiteral("translate-screenshot")
-        : QString();
     const QString forwardedCommand = !initialCommand.isEmpty() ? initialCommand : (startHidden ? "noop" : "show");
 
     ApplicationCommandServer commandServer;

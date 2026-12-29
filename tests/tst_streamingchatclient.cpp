@@ -37,6 +37,7 @@ private slots:
     void interruptIncompleteReply_data();
     void interruptIncompleteReply();
     void retriesWithoutThinkingParamsOnRejection();
+    void remembersLowestSupportedEffortOnlyAfterSuccess();
     void surfacesServerErrorPayload();
     void mapsUnparseableServerError();
     void abortEmitsStopped();
@@ -182,10 +183,9 @@ void TestStreamingChatClient::retriesWithoutThinkingParamsOnRejection()
 {
     FakeChatServer server;
     QVERIFY(server.start());
-    // The Ollama policy always adds {"think": false}; the fake endpoint is a
-    // strict relay that rejects unknown fields, then accepts the retry.
+    // A strict OpenAI-compatible relay rejects the Ollama effort field.
     server.responses << ScriptedResponse{ 400, "Bad Request", "application/json",
-        "{\"error\":{\"message\":\"unknown parameter: think\"}}", false }
+        "{\"error\":{\"message\":\"unknown parameter: reasoning_effort\"}}", false }
                      << ScriptedResponse{ 200, "OK", "text/event-stream",
         sseDelta(QStringLiteral("Hi")) + "data: [DONE]\n\n", false };
 
@@ -205,10 +205,47 @@ void TestStreamingChatClient::retriesWithoutThinkingParamsOnRejection()
     QCOMPARE(server.receivedBodies.size(), 2);
     const QJsonObject firstBody = QJsonDocument::fromJson(server.receivedBodies.at(0)).object();
     const QJsonObject retryBody = QJsonDocument::fromJson(server.receivedBodies.at(1)).object();
-    QVERIFY(firstBody.contains(QStringLiteral("think")));
-    QVERIFY(!retryBody.contains(QStringLiteral("think")));
+    QCOMPARE(firstBody.value("reasoning_effort").toString(), "none");
+    QVERIFY(!retryBody.contains(QStringLiteral("reasoning_effort")));
     // Everything else (messages included) is identical between the attempts.
     QCOMPARE(retryBody.value(QStringLiteral("messages")), firstBody.value(QStringLiteral("messages")));
+}
+
+void TestStreamingChatClient::remembersLowestSupportedEffortOnlyAfterSuccess()
+{
+    FakeChatServer server;
+    QVERIFY(server.start());
+    const QString endpoint = QStringLiteral("http://127.0.0.1:%1").arg(server.port());
+    const QByteArray error = R"({"error":{"message":"Unsupported value: reasoning_effort. Supported values: low, minimal, high"}})";
+    const ScriptedResponse ok{200, "OK", "text/event-stream", sseDelta("Hi") + "data: [DONE]\n\n", false};
+    server.responses << ScriptedResponse{401, "Unauthorized", "application/json", error, false}
+                     << ScriptedResponse{400, "Bad Request", "application/json", error, false}
+                     << ok << ok << ok;
+    TranslationService text;
+    QSignalSpy failed(&text, &TranslationService::translationFailed);
+    QSignalSpy finished(&text, &TranslationService::translationFinished);
+    auto submit = [&](const QString& model) { text.translate("hi", "English", "ollama", endpoint, "", model); };
+    submit("model-a");
+    QTRY_COMPARE(failed.count(), 1);
+    QCOMPARE(server.receivedBodies.size(), 1);
+    submit("model-a");
+    QTRY_COMPARE(finished.count(), 1);
+    VisionTranslationService vision;
+    QSignalSpy visionFinished(&vision, &VisionTranslationService::translationFinished);
+    QImage image(16, 16, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    vision.translateImage(image, "English", "ollama", endpoint, "", "model-a", 1600, 85);
+    QTRY_COMPARE(visionFinished.count(), 1);
+    submit("model-b");
+    QTRY_COMPARE(finished.count(), 2);
+    QCOMPARE(server.receivedBodies.size(), 5);
+    const auto effort = [&](int i) {
+        return QJsonDocument::fromJson(server.receivedBodies.at(i)).object().value("reasoning_effort").toString();
+    };
+    QCOMPARE(effort(1), "none");
+    QCOMPARE(effort(2), "minimal");
+    QCOMPARE(effort(3), "minimal");
+    QCOMPARE(effort(4), "none");
 }
 
 void TestStreamingChatClient::surfacesServerErrorPayload()

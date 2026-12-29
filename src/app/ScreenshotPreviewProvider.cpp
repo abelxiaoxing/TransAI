@@ -6,15 +6,12 @@ ScreenshotPreviewStore::ScreenshotPreviewStore(QObject* parent)
     : QObject(parent) {}
 
 QUrl ScreenshotPreviewStore::publish(const QImage& image) {
+    const QImage thumbnail = image.width() > kThumbnailBounds.width() || image.height() > kThumbnailBounds.height()
+        ? image.scaled(kThumbnailBounds, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+        : image;
     QMutexLocker locker(&m_mutex);
+    m_image = thumbnail;
     ++m_generation;
-
-    QImage stored = image;
-    if (stored.width() > kMaxPreviewWidth) {
-        stored = stored.scaledToWidth(kMaxPreviewWidth, Qt::SmoothTransformation);
-    }
-    m_image = stored;
-    locker.unlock();
 
     // `image://<providerId>/<id>`: the id only has to be unique per published
     // screenshot, and it doubles as the cache buster (see publish()).
@@ -42,7 +39,7 @@ QImage ScreenshotPreviewProvider::requestImage(const QString& id, QSize* size, c
     }
     // `requested` is what the QML Image declared; honour a downscale but never
     // upscale (a tiny region screenshot must not be blown up and blurred).
-    if (requested.isValid() && requested.width() > 0 && requested.width() < image.width()) {
+    if (!requested.isEmpty() && (requested.width() < image.width() || requested.height() < image.height())) {
         return image.scaled(requested, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     return image;

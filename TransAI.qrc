@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file>qml/main.qml</file>
+        <file>qml/AppTray.qml</file>
         <file>qtquickcontrols2.conf</file>
         <file>qml/qmldir</file>
         <file>qml/ThemeColors.qml</file>
@@ -19,6 +20,9 @@
         <file>qml/settings/UpdateSection.qml</file>
         <file>qml/UpdatePromptOverlay.qml</file>
         <file>qml/AppView.qml</file>
+        <file>qml/TranslationSession.qml</file>
+        <file>qml/WindowGeometry.qml</file>
+        <file>qml/GlassSurface.qml</file>
         <file>qml/MainHistoryPopup.qml</file>
         <file>qml/RegionSelectorWindow.qml</file>
         <file>qml/AppBackground.qml</file>

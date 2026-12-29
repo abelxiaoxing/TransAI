@@ -27,7 +27,7 @@ public:
 
 signals:
     void selectedTextReady(QString text);
-    void selectedTextFailed(QString reason);
+    void selectedTextFailed(QString reason, bool permissionRequired = false);
 
 private:
     void requestWaylandSelectedText();

@@ -43,8 +43,6 @@ signals:
 
 private:
     static bool platformSupportsHotkeys();
-    // User-facing name of an action, used inside conflict messages.
-    static QString actionLabel(const QString& actionId);
     // Fixed, translatable sentence for "that chord belongs to someone else".
     static QString conflictReason(const QString& conflictingActionId);
     bool fail(const QString& actionId, const QString& reason);

@@ -5,19 +5,20 @@
 
 #include "app/ScreenshotPreviewProvider.h"
 
-// What the input panel shows for a vision-model screenshot session: the
-// screenshot itself, served to QML as `image://transai-screenshot/<id>`.
+// Toolbar thumbnail for a vision-model screenshot session, served to QML
+// as `image://transai-screenshot/<id>`.
 //
 // The contract matters in two places the QML side cannot express: every publish
 // must produce a *new* URL (QML caches by URL, so a reused one would show the
 // previous screenshot), and the provider must hand back the latest image at
-// whatever size the panel asks for.
+// whatever size the toolbar asks for.
 class TestScreenshotPreview : public QObject {
     Q_OBJECT
 
 private slots:
     void publishesUniqueUrls();
     void servesLatestImage();
+    void boundsBothThumbnailDimensions();
     void downscalesButNeverUpscales();
     void returnsNullBeforeAnyPublish();
 };
@@ -57,18 +58,29 @@ void TestScreenshotPreview::servesLatestImage() {
     QCOMPARE(size, QSize(200, 30));
 }
 
+void TestScreenshotPreview::boundsBothThumbnailDimensions() {
+    ScreenshotPreviewStore store;
+    store.publish(solidImage(1000, 100));
+    QCOMPARE(store.image().size(), QSize(200, 20));
+    store.publish(solidImage(100, 900));
+    QCOMPARE(store.image().size(), QSize(8, 72));
+    store.publish(solidImage(16, 12));
+    QCOMPARE(store.image().size(), QSize(16, 12));
+}
+
 void TestScreenshotPreview::downscalesButNeverUpscales() {
     ScreenshotPreviewStore store;
-    store.publish(solidImage(400, 200));
+    store.publish(solidImage(120, 60));
 
     ScreenshotPreviewProvider provider(&store);
     QSize size;
     const QImage small = provider.requestImage(QStringLiteral("1"), &size, QSize(100, 100));
     QCOMPARE(small.size(), QSize(100, 50));  // aspect ratio kept
-    QCOMPARE(size, QSize(400, 200));  // full size reported, not the scaled one
+    QCOMPARE(size, QSize(120, 60));  // stored size reported, not the scaled one
+    QCOMPARE(provider.requestImage(QStringLiteral("1"), &size, QSize(200, 20)).size(), QSize(40, 20));
 
     const QImage big = provider.requestImage(QStringLiteral("1"), &size, QSize(2000, 2000));
-    QCOMPARE(big.size(), QSize(400, 200));  // never upscaled
+    QCOMPARE(big.size(), QSize(120, 60));  // never upscaled
 }
 
 void TestScreenshotPreview::returnsNullBeforeAnyPublish() {

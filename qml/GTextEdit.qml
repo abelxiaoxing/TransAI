@@ -16,6 +16,7 @@ Flickable {
     property int verticalPadding: 12
     property int rightExtraPadding: 0
     property string placeholderText: ""
+    signal copyWithoutSelection()
 
     readonly property real contentImplicitHeight: textedit.implicitHeight
     readonly property int lineCount: textedit.lineCount
@@ -79,6 +80,15 @@ Flickable {
         topPadding: flick.verticalPadding
         bottomPadding: flick.verticalPadding
         wrapMode: TextEdit.Wrap
+        textFormat: TextEdit.PlainText
+        // TextEdit claims the native Copy shortcut even with no selection,
+        // so a window-level Shortcut alone cannot provide this fallback.
+        Keys.onPressed: event => {
+            if (!selectedText && event.matches(StandardKey.Copy)) {
+                flick.copyWithoutSelection()
+                event.accepted = true
+            }
+        }
         width: flick.width
         height: Math.max(implicitHeight, flick.height)
         font.pixelSize: flick.fontPixelSize

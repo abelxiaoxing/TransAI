@@ -1,6 +1,7 @@
 #ifndef STREAMING_CHAT_CLIENT_H
 #define STREAMING_CHAT_CLIENT_H
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -53,15 +54,15 @@ signals:
     void translationStopped();
 
 protected:
-    // A fully assembled request. bodyWithoutThinking is the equivalent body
-    // with the automatic thinking-suppression fields removed (equal to body
-    // when the policy added none); only when the two differ may a rejected
-    // request be transparently retried once without them.
+    // Leave messages and image data untouched on a policy retry.
     struct PendingRequest {
         QNetworkRequest networkRequest;
         QJsonObject body;
-        QJsonObject bodyWithoutThinking;
+        QString policyKey;
+        QJsonObject thinkingParams;
     };
+    static PendingRequest chatRequest(const QString& provider, const QString& server, const QString& key,
+                                      const QString& model, const QJsonArray& messages, const QJsonObject& params);
 
     // Entry point for subclasses after successful validation: cancels any
     // in-flight request, resets state, emits translationStarted and sends.
@@ -102,8 +103,7 @@ private:
     QString m_responseData;
     QString m_responseError;
     bool m_isRequesting = false;
-    // Set when the endpoint rejected the thinking request fields and the
-    // transparent retry (bodyWithoutThinking) was already spent.
+    // One transparent retry, only for an explicitly rejected parameter.
     bool m_thinkingRetryUsed = false;
     StreamParser m_streamParser;
 };

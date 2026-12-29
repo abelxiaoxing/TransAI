@@ -94,7 +94,7 @@ add_test(NAME tst_streamingchatclient COMMAND tst_streamingchatclient)
 add_executable(tst_appflows tst_appflows.cpp ${chat_sources}
     ${CMAKE_SOURCE_DIR}/TransAI.qrc
     ${CMAKE_SOURCE_DIR}/src/app/AutoStartManager.cpp
-    ${CMAKE_SOURCE_DIR}/src/app/ClipboardHelper.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/WindowDismissHelper.cpp
     ${CMAKE_SOURCE_DIR}/src/app/ScreenshotPreviewProvider.cpp
     ${CMAKE_SOURCE_DIR}/src/app/TranslationHistory.cpp
     ${CMAKE_SOURCE_DIR}/src/ocr/OcrEngine.h
@@ -219,10 +219,16 @@ add_executable(tst_windowdismiss
 )
 target_include_directories(tst_windowdismiss PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_windowdismiss PRIVATE Qt6::Gui Qt6::Test)
-# WindowDismissHelper queries the X server directly on Linux.
-if(TARGET X11::X11)
-    target_link_libraries(tst_windowdismiss PRIVATE X11::X11)
-endif()
+foreach(target tst_windowdismiss tst_appflows)
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE dwmapi)
+    elseif(APPLE)
+        target_sources(${target} PRIVATE ${CMAKE_SOURCE_DIR}/src/app/WindowMaterialMac.mm)
+        target_link_libraries(${target} PRIVATE ${APPKIT_LIBRARY})
+    elseif(TARGET X11::X11)
+        target_link_libraries(${target} PRIVATE X11::X11)
+    endif()
+endforeach()
 add_test(NAME tst_windowdismiss COMMAND tst_windowdismiss)
 
 # Single-instance command socket: forwarding + stale-socket recovery.

@@ -18,7 +18,10 @@ class SecretStore;
 class Setting : public QObject
 {
     Q_OBJECT
+    // Missing keys use the default chord. An explicit empty string unbinds it.
     Q_PROPERTY_AUTO(QString, shortCut);
+    Q_PROPERTY_AUTO(QString, screenshotShortCut);
+    Q_PROPERTY_AUTO(QString, extractTextShortCut);
     // UI display language: "en" or "zh-CN" (already normalized; see
     // normalizedDisplayLanguage). QML's I18n singleton reads it and swaps
     // every bound string live, so no restart is needed after a change.
@@ -31,11 +34,9 @@ class Setting : public QObject
     Q_PROPERTY_AUTO(QString, ollamaApiServer);
     Q_PROPERTY_AUTO(QString, ollamaModel);
 
-    // Screenshot (multimodal) translation. Empty screenshotShortCut means
-    // "not configured" (no hotkey is registered). screenshotTranslateMode is
+    // Screenshot (multimodal) translation. screenshotTranslateMode is
     // "auto" | "vision" | "ocr" (routing is resolved by resolveScreenshotRoute()).
     // An empty screenshotVisionModel means "follow the current translation model".
-    Q_PROPERTY_AUTO(QString, screenshotShortCut);
     Q_PROPERTY_AUTO(QString, screenshotTranslateMode);
     Q_PROPERTY_AUTO(QString, screenshotVisionModel);
     Q_PROPERTY_AUTO(int, screenshotMaxImageWidth);
@@ -52,6 +53,8 @@ class Setting : public QObject
     // already keeps the window on screen.
     Q_PROPERTY_AUTO(int, windowWidth);
     Q_PROPERTY_AUTO(int, windowHeight);
+    Q_PROPERTY_AUTO(int, settingsWindowWidth);
+    Q_PROPERTY_AUTO(int, settingsWindowHeight);
 
     // Launch at OS login (registered with --background).
     Q_PROPERTY_AUTO(bool, autoStart);
@@ -102,10 +105,10 @@ class Setting : public QObject
 
 public:
     static constexpr int kDefaultWindowWidth = 440;
-    static constexpr int kDefaultWindowHeight = 460;
+    static constexpr int kDefaultWindowHeight = 192;
     static constexpr int kMinWindowWidth = 360;
     static constexpr int kMaxWindowWidth = 3840;
-    static constexpr int kMinWindowHeight = 280;
+    static constexpr int kMinWindowHeight = 192;
     static constexpr int kMaxWindowHeight = 2160;
 
     explicit Setting(QObject* parent = nullptr);
@@ -202,6 +205,7 @@ signals:
 
 private:
     QString _provider;
+    void loadShortcuts(const QJsonObject& obj);
     QString m_configPath;
     std::unique_ptr<SecretStore> m_secretStore;
     // A missing marker in old configs allows a one-time legacy store lookup.

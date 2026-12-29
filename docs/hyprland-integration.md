@@ -18,23 +18,25 @@ wl-paste --primary --no-newline
 exec-once = TransAI --background
 ```
 
-然后绑定一键划词翻译：
+然后在合成器中绑定三个动作（可自行换键）：
 
 ```ini
-bind = SUPER, T, exec, TransAI --translate-selection
+bind = ALT, E, exec, TransAI --translate-selection
+bind = ALT, D, exec, TransAI --translate-screenshot
+bind = ALT, F, exec, TransAI --extract-text
 ```
 
 使用流程：
 
 1. 在浏览器、编辑器或其他应用中用鼠标选中文本。
-2. 按 `SUPER+T`。
+2. 按 `Alt+E`。
 3. TransAI 获取 Primary Selection，开始翻译并显示结果。
 
 `--translate-selection` 不会重复启动 GUI。它会通过用户私有的本地 socket 将命令发送给已运行的 TransAI；如果 TransAI 尚未运行，则会在后台启动并执行这次翻译。
 
 ## 应用兼容性
 
-Primary Selection 是否产生由文本所在应用决定。少数应用、Canvas 内容和图片不会提供 Primary Selection；这类内容后续应通过 AT-SPI 或 OCR provider 获取。取词失败时 TransAI 会显示明确原因，不会回退并误翻译普通剪贴板中的旧内容。
+Primary Selection 是否产生由文本所在应用决定。没有选区或当前控件不提供选区时，会直接聚焦手动输入框，不会回退并误翻译普通剪贴板中的旧内容。可用 `Alt+D` 直接截图翻译，或用 `Alt+F` 仅识字并自动复制文字。两个截图动作都依赖桌面门户的区域选择支持。
 
 ## 点击窗口外自动隐藏（可选权限）
 

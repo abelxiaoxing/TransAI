@@ -11,6 +11,7 @@ struct FocusedSelection {
     // Set on Windows when a non-password control does not expose UI Automation
     // text selection so SelectionTextProvider may try a guarded copy fallback.
     bool canFallbackToCopy = false;
+    bool permissionRequired = false;
 };
 
 FocusedSelection readFocusedSelection();

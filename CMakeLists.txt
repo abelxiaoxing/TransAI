@@ -333,6 +333,7 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
     find_library( APP_SERVICES_LIBRARY ApplicationServices )
     find_library( SECURITY_LIBRARY Security )
     find_library( VISION_LIBRARY Vision )
+    find_library(APPKIT_LIBRARY AppKit)
     find_library(CORE_FOUNDATION_LIBRARY CoreFoundation)
     find_package(Qt6 REQUIRED COMPONENTS Concurrent)
 
@@ -354,7 +355,7 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
     )
 
     # Keychain Services backend for the API key.
-    target_sources(TransAI PRIVATE src/settings/SecretStoreMac.mm src/input/FocusedSelectionMac.cpp)
+    target_sources(TransAI PRIVATE src/settings/SecretStoreMac.mm src/input/FocusedSelectionMac.cpp src/app/WindowMaterialMac.mm)
     # Vision framework OCR backend (macOS always has one, no bundle cost).
     target_sources(TransAI PRIVATE src/ocr/VisionOcrEngine.mm)
     target_compile_definitions(TransAI PRIVATE TRANSAI_OCR_BACKEND_VISION)
@@ -380,6 +381,7 @@ IF (CMAKE_SYSTEM_NAME MATCHES "Windows")
 
         qhotkey
         user32
+        dwmapi
         advapi32
         )
 ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Linux")
@@ -406,6 +408,7 @@ ELSEIF (CMAKE_SYSTEM_NAME MATCHES "Darwin")
 
         qhotkey
         ${APP_SERVICES_LIBRARY}
+        ${APPKIT_LIBRARY}
         ${CORE_FOUNDATION_LIBRARY}
         Qt6::Concurrent
         ${SECURITY_LIBRARY}

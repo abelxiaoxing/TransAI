@@ -8,14 +8,8 @@
 #include <QSize>
 #include <QUrl>
 
-// What the input panel shows for a vision-model screenshot session.
-//
-// Why: the OCR path recognizes the screenshot and fills the input panel with the
-// text that is being translated, but a vision request has no text source at
-// all — the panel then kept whatever draft was typed before, so the top of the
-// window showed "text" that had nothing to do with the translation below it. The
-// panel now shows the screenshot itself (and a click returns to plain text
-// editing with the draft intact).
+// Toolbar thumbnail for a vision session. TranslationSession retains the
+// original image for translation and retries, independent of this display copy.
 //
 // Two objects because QQuickImageProvider is not a QObject (and already brings
 // its own base): `ScreenshotPreviewStore` is the QML-facing context property
@@ -35,11 +29,10 @@ public:
 
     QImage image() const;
 
-    // Widest stored preview in pixels: the panel is a few hundred pixels wide,
-    // so keeping a full 4K screenshot alive would only waste memory.
-    static constexpr int kMaxPreviewWidth = 900;
-
 private:
+    // 50 x 18 logical pixels, allowing up to 4x display scaling.
+    static constexpr QSize kThumbnailBounds{200, 72};
+
     mutable QMutex m_mutex;
     QImage m_image;
     quint64 m_generation = 0;

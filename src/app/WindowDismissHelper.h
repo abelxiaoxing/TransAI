@@ -3,6 +3,10 @@
 
 #include <QObject>
 #include <QWindow>
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#include <QPointer>
+#endif
 
 // Decides whether a window deactivation should auto-hide the main window.
 //
@@ -17,30 +21,36 @@
 //    main.qml therefore passes how long ago the pointer left the window and
 //    only deactivations that are clearly not mouse-move-caused hide it.
 class WindowDismissHelper : public QObject
+#ifdef Q_OS_WIN
+    , private QAbstractNativeEventFilter
+#endif
 {
     Q_OBJECT
     // Wayland and macOS compositors reliably render ARGB transparent windows,
     // letting QML draw smooth rounded corners without black corner artifacts.
-    // Windows uses opaque surfaces + native Win11 DWM rounding/shadow instead;
-    // X11/offscreen stay opaque so unmanaged displays never show black corners.
+    // Windows uses native DWM rounding; X11/offscreen keep square edges.
     Q_PROPERTY(bool useTransparentRoundedWindow READ useTransparentRoundedWindow CONSTANT)
     // True once Windows 11 DWM rounded corners + border color are applied, so
     // QML skips drawing a duplicate square 1px border that would clip corners.
     Q_PROPERTY(bool usesNativeBorder READ usesNativeBorder NOTIFY usesNativeBorderChanged)
+    Q_PROPERTY(bool nativeGlass READ nativeGlass NOTIFY nativeGlassChanged)
+    Q_PROPERTY(bool systemSizing READ systemSizing NOTIFY systemSizingChanged)
 
 public:
     explicit WindowDismissHelper(QObject *parent = nullptr);
 
     bool useTransparentRoundedWindow() const;
     bool usesNativeBorder() const { return m_usesNativeBorder; }
+    bool nativeGlass() const { return m_nativeGlass; }
+    bool systemSizing() const { return m_systemSizing; }
 
     // msecsSincePointerLeave: milliseconds since the pointer last left the
     // window surface, or -1 when it has not left since the window was shown.
     Q_INVOKABLE bool shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const;
     Q_INVOKABLE void ensureWindowVisible(QWindow *window) const;
-    // Applies platform-native frameless polish (currently Windows 11 DWM
-    // dark mode, rounded corners, shadow and subtle border color). Safe to
-    // call repeatedly (e.g. after show or flags updates) and a no-op elsewhere.
+    Q_INVOKABLE QRect availableGeometry(QWindow *window) const;
+    Q_INVOKABLE void setWindowGeometry(QWindow *window, const QRect &geometry) const;
+    // Apply the native backdrop on show and after flags change.
     Q_INVOKABLE void applyFramelessWindowStyle(QWindow *window);
 
     // --- Click-outside correlation for the evdev GlobalClickMonitor path ---
@@ -58,6 +68,8 @@ public:
 
 signals:
     void usesNativeBorderChanged();
+    void nativeGlassChanged();
+    void systemSizingChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -65,6 +77,12 @@ protected:
 private:
     qint64 m_lastWindowPressMs = -1;
     bool m_usesNativeBorder = false;
+    bool m_nativeGlass = false;
+    bool m_systemSizing = false;
+#ifdef Q_OS_WIN
+    QPointer<QWindow> m_trackedWindow;
+    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
+#endif
 
 #if defined(Q_OS_LINUX)
     static bool leftButtonPressedX11();

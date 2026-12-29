@@ -5,7 +5,7 @@
 FocusedSelection readFocusedSelection()
 {
     if (!AXIsProcessTrusted()) {
-        return {{}, QStringLiteral("Allow TransAI in System Settings > Privacy & Security > Accessibility to read selected text")};
+        return {{}, QStringLiteral("Allow TransAI in System Settings > Privacy & Security > Accessibility to read selected text"), false, true};
     }
     // The system-wide focused UI element is the control in the foreground
     // application, not the TransAI window or the current pasteboard owner.

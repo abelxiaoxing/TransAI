@@ -20,7 +20,7 @@ Item {
     property bool dangerHover: false
     property string text: ""
     property string tooltipText: ""
-    property real cornerRadius: 7
+    property real cornerRadius: Math.min(width, height) / 2
 
     signal clicked()
 
@@ -41,8 +41,10 @@ Item {
              : (mouseArea.pressed ? control.pressedBg
                 : (mouseArea.containsMouse ? (control.dangerHover ? ThemeColors.errorBg : control.hoverBg)
                    : (control.active ? control.activeBg : "transparent")))
-        border.width: control.active ? 1 : 0
-        border.color: control.active ? ThemeColors.accentBorder : "transparent"
+        border.width: 1
+        border.color: control.active ? ThemeColors.accentBorder
+                                     : mouseArea.containsMouse ? ThemeColors.borderStrong : "transparent"
+        Behavior on border.color { ColorAnimation { duration: 100 } }
         scale: mouseArea.pressed && control.enabled ? 0.93 : 1.0
 
         Behavior on color { ColorAnimation { duration: 110 } }

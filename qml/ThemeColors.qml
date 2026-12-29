@@ -3,34 +3,39 @@ import QtQml
 import QtQuick
 
 QtObject {
-    // Single source of truth for the app-wide neutral graphite dark palette
-    // (Linear / Raycast inspired). Registered as a singleton in qmldir.
-
-    // Surface hierarchy (Surface 0 → Surface 3)
-    readonly property color background: "#111317"
-    readonly property color panelColor: "#161920"
-    readonly property color panelColorAlt: "#111317"
-    readonly property color fieldColor: "#13161C"
-    readonly property color fieldColorFocus: "#1A1F29"
-    readonly property color surfaceElevated: "#1C2029"
-    readonly property color surfaceHover: "#222733"
-    readonly property color surfacePressed: "#2A3040"
-    readonly property color rowHighlightColor: "#242A38"
-    readonly property color cardColor: "#161920"
-    readonly property color gradientTop: "#14171E"
-    readonly property color gradientBottom: "#0F1115"
+    // Obsidian glass. Keep the reading surface dark even on a white desktop.
+    readonly property color background: "#0C111C"
+    readonly property color gradientTop: "#192339"
+    readonly property color gradientBottom: "#111320"
+    readonly property color toolbarTint: "#082E4B79"
+    readonly property color iceTint: "#116AC9FF"
+    readonly property color violetTint: "#109E84FF"
+    readonly property color iceLight: "#4464CAFF"
+    readonly property color violetLight: "#4E9380FF"
+    readonly property color glassTop: "#20E3F2FF"
+    readonly property color glassBottom: "#0AADC6FF"
+    readonly property color glassGlint: "#8BDBF4FF"
+    readonly property color wellTop: "#71040A16"
+    readonly property color wellBottom: "#30172132"
+    readonly property color panelColor: "#222D40"
+    readonly property color fieldColor: "#65040B18"
+    readonly property color fieldColorFocus: "#9B111F38"
+    readonly property color surfaceElevated: "#FA1C2639"
+    readonly property color surfaceHover: "#30405A"
+    readonly property color surfacePressed: "#364863"
+    readonly property color rowHighlightColor: "#30435D"
 
     // Typography hierarchy
     readonly property color foreground: "#F1F3F7"
-    readonly property color secondaryForeground: "#C8CDD8"
-    readonly property color mutedForeground: "#8F97A7"
-    readonly property color subtleForeground: "#5B6374"
+    readonly property color secondaryForeground: "#D4DEEE"
+    readonly property color mutedForeground: "#A4B5CB"
+    readonly property color subtleForeground: "#879AB3"
 
     // Accents (restrained cool blue, kept to <5% surface area)
-    readonly property color accent: "#5E9BFF"
-    readonly property color accentHover: "#7CB0FF"
-    readonly property color accentSoft: Qt.rgba(0.369, 0.608, 1.0, 0.14)
-    readonly property color accentBorder: Qt.rgba(0.369, 0.608, 1.0, 0.42)
+    readonly property color accent: "#81CCFF"
+    readonly property color accentHover: "#B6E5FF"
+    readonly property color accentSoft: Qt.alpha(accent, 0.15)
+    readonly property color accentBorder: Qt.alpha(accent, 0.44)
     readonly property color accentPurple: "#9B87F5"
 
     // Borders & hairlines

@@ -4,10 +4,8 @@ import TransAI
 import "."
 import "settings"
 
-// Settings page skeleton: fixed 38px frameless top bar (matching AppView) +
-// scrollable section cards. Public API used by main.qml: reload(),
-// flushPendingSave(), hotkeyError, screenshotHotkeyError, shortcutRegistrar,
-// hotkeysSupported, cornerRadius, backClicked(), dragStarted/Moved/Ended/Canceled.
+// Settings page skeleton: fixed frameless top bar (matching AppView) +
+// scrollable section cards.
 Item {
     id: root
     signal backClicked()
@@ -21,15 +19,15 @@ Item {
     property bool ready: false
     property string selectedProvider: "openai"
     property alias selectedModel: modelSection.modelText
-    property alias hotkeyError: hotkeySection.hotkeyError
-    property alias screenshotHotkeyError: hotkeySection.screenshotHotkeyError
+    property alias hotkeys: hotkeySection
+    property bool nativeGlass: false
     property QtObject shortcutRegistrar: null
     property bool hotkeysSupported: true
     readonly property bool isOllamaProvider: selectedProvider === "ollama"
     readonly property string defaultOpenAiApiServer: setting.defaultOpenAiApiServer
     readonly property string defaultOpenAiModel: setting.defaultOpenAiModel
 
-    readonly property int topBarHeight: 38
+    readonly property int topBarHeight: 40
     readonly property int chromeInset: 40
 
     function providerFromIndex(index) {
@@ -78,8 +76,7 @@ Item {
         selectedProvider = setting.provider === "ollama" ? "ollama" : "openai"
         providerSection.providerIndex = providerIndex(selectedProvider)
         applyProviderSettings(selectedProvider)
-        hotkeySection.shortcut = setting.shortCut
-        hotkeySection.screenshotShortcut = setting.screenshotShortCut
+        hotkeySection.load(false)
         languageSection.languageIndex = displayLanguageIndex(setting.displayLanguage)
         languageSection.autoStartError = ""
         if (typeof autoStartManager !== "undefined" && autoStartManager !== null) {
@@ -110,8 +107,6 @@ Item {
         } else {
             setting.openaiModel = selectedModel.trim().length > 0 ? selectedModel.trim() : defaultOpenAiModel
         }
-        setting.shortCut = hotkeySection.shortcut
-        setting.screenshotShortCut = hotkeySection.screenshotShortcut
         setting.displayLanguage = displayLanguageFromIndex(languageSection.languageIndex)
         setting.autoStart = languageSection.autoStartEnabled
         setting.autoCheckUpdates = updateSection.autoCheckEnabled
@@ -158,6 +153,7 @@ Item {
 
     AppBackground {
         cornerRadius: root.cornerRadius
+        nativeGlass: root.nativeGlass
     }
 
     MouseArea {
@@ -165,14 +161,11 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        onClicked: {
-            hotkeySection.releaseFocus()
-            hotkeySection.reapplyShortcut()
-        }
+        onClicked: hotkeySection.releaseFocus()
     }
 
     // -----------------------------------------------------------------------
-    // Fixed 38px top bar matching AppView (pinned above the scrolling cards)
+    // Fixed top bar matching AppView (pinned above the scrolling cards)
     // -----------------------------------------------------------------------
     Rectangle {
         id: header
@@ -183,7 +176,7 @@ Item {
         height: root.topBarHeight
         topLeftRadius: root.cornerRadius
         topRightRadius: root.cornerRadius
-        color: ThemeColors.panelColor
+        color: ThemeColors.toolbarTint
 
         MouseArea {
             anchors.fill: parent

@@ -23,8 +23,6 @@ public:
 
 private:
     void translate(const TranslationRequest& request);
-    // Builds the request bodies with and without the automatic thinking
-    // parameters (equal when the policy added none).
     PendingRequest buildPendingRequest(const TranslationRequest& request) const;
 };
 

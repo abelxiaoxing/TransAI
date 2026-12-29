@@ -1,9 +1,12 @@
 #include "translation/StreamingChatClient.h"
 
+#include <QCache>
 #include <QJsonDocument>
 #include <QTimer>
 
 #include "providers/NetworkErrorMapper.h"
+#include "providers/ProviderEndpointBuilder.h"
+#include "providers/ProviderRequest.h"
 #include "providers/ThinkingPolicy.h"
 
 namespace {
@@ -15,6 +18,22 @@ constexpr int kInactivityTimeoutMs = 30 * 1000;
 // minutes; 5 minutes is generous enough for them while still guaranteeing
 // the session cannot be held forever.
 constexpr int kOverallTimeoutMs = 5 * 60 * 1000;
+
+// Both clients live on the QML thread. Retain only successful fallbacks,
+// never API keys, messages, image data or error payloads.
+thread_local QCache<QString, QJsonObject> acceptedFallbacks(128);
+}
+
+StreamingChatClient::PendingRequest StreamingChatClient::chatRequest(
+    const QString& provider, const QString& server, const QString& key, const QString& model,
+    const QJsonArray& messages, const QJsonObject& params)
+{
+    const QUrl endpoint = ProviderEndpointBuilder::buildChatCompletionUrl(server, provider);
+    const QString policyKey = provider + '\n' + endpoint.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery
+                                                                | QUrl::RemoveFragment) + '\n' + model;
+    const auto* learned = acceptedFallbacks.object(policyKey);
+    return {ProviderRequest::json(endpoint, provider, key),
+            {{"model", model}, {"stream", true}, {"messages", messages}}, policyKey, learned ? *learned : params};
 }
 
 StreamingChatClient::StreamingChatClient(QObject* parent)
@@ -107,7 +126,10 @@ QString StreamingChatClient::decorateFailureMessage(const QString& error) const
 
 void StreamingChatClient::sendPendingRequest()
 {
-    const QByteArray payload = QJsonDocument(m_pendingRequest.body).toJson();
+    QJsonObject body = m_pendingRequest.body;
+    const auto& params = m_pendingRequest.thinkingParams;
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it) body.insert(it.key(), it.value());
+    const QByteArray payload = QJsonDocument(body).toJson();
     m_reply = m_networkManager->post(m_pendingRequest.networkRequest, payload);
     QNetworkReply* currentReply = m_reply;
     m_overallTimeout->start();
@@ -130,17 +152,15 @@ void StreamingChatClient::sendPendingRequest()
             return;
         }
 
-        // When a strict endpoint rejects the automatic thinking fields as
-        // unknown request parameters (HTTP 400 "extra fields not permitted",
-        // "unknown parameter", ...), retry once without them before failing.
-        // The empty-content guard keeps the retry to clean rejections, so a
-        // response that already streamed is never replayed.
-        const bool canRetryWithoutThinking = !m_thinkingRetryUsed
-            && m_pendingRequest.bodyWithoutThinking != m_pendingRequest.body;
-        if (canRetryWithoutThinking && m_responseData.isEmpty() && !m_responseError.isEmpty()
-            && ThinkingPolicyBuilder::isThinkingParamRejection(m_responseError)) {
+        // Only a clean request-validation failure can trigger a replay. Auth,
+        // rate limits, network failures and partial streams never teach policy.
+        const int httpStatus = currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        auto& params = m_pendingRequest.thinkingParams;
+        if (!m_thinkingRetryUsed && !params.isEmpty() && m_responseData.isEmpty()
+            && (httpStatus == 400 || httpStatus == 422)
+            && ThinkingPolicyBuilder::isThinkingParamRejection(m_responseError, params.constBegin().key())) {
             m_thinkingRetryUsed = true;
-            m_pendingRequest.body = m_pendingRequest.bodyWithoutThinking;
+            params = ThinkingPolicyBuilder::fallback(params, m_responseError);
             m_streamParser.reset();
             setResponseError("");
             if (m_reply != currentReply) {
@@ -159,7 +179,6 @@ void StreamingChatClient::sendPendingRequest()
 
         QString terminalError;
         bool succeeded = false;
-        const int httpStatus = currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (currentReply->error() == QNetworkReply::NoError) {
             if (m_responseError.isEmpty()) {
                 succeeded = true;
@@ -192,6 +211,8 @@ void StreamingChatClient::sendPendingRequest()
         currentReply->deleteLater();
         m_reply = nullptr;
         if (succeeded) {
+            if (m_thinkingRetryUsed && !m_responseData.isEmpty())
+                acceptedFallbacks.insert(m_pendingRequest.policyKey, new QJsonObject(params));
             emit translationFinished(m_responseData);
         } else {
             emit translationFailed(terminalError);

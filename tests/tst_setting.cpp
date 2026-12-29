@@ -69,6 +69,7 @@ private slots:
     void init();
 
     void defaultsForFreshConfig();
+    void shortcutsAndSettingsSizeRoundTrip();
     void targetLanguageRoundTrip();
     void unknownLanguageNameIsPreserved();
     void secretStoreWinsOverConfigPlaintext();
@@ -130,6 +131,30 @@ void TestSetting::defaultsForFreshConfig()
 {
     Setting setting;
     QCOMPARE(setting.targetLanguage(), QString());
+    QCOMPARE(setting.shortCut(), QStringLiteral("Alt+E"));
+    QCOMPARE(setting.screenshotShortCut(), QStringLiteral("Alt+D"));
+    QCOMPARE(setting.extractTextShortCut(), QStringLiteral("Alt+F"));
+}
+
+void TestSetting::shortcutsAndSettingsSizeRoundTrip()
+{
+    writeConfig(R"({"shortCut":"Alt+F","screenshotShortCut":"","settingsWindowWidth":20})");
+    Setting setting;
+    QCOMPARE(setting.shortCut(), QStringLiteral("Alt+F"));
+    QVERIFY(setting.screenshotShortCut().isEmpty());
+    QVERIFY(setting.extractTextShortCut().isEmpty()); // don't steal Alt+F
+    QCOMPARE(setting.settingsWindowWidth(), 0);
+    setting.extractTextShortCut("Ctrl+F8");
+    setting.settingsWindowWidth(680);
+    setting.settingsWindowHeight(730);
+    setting.updateConfig();
+    const Setting loaded;
+    QVERIFY(loaded.screenshotShortCut().isEmpty());
+    QCOMPARE(loaded.extractTextShortCut(), QStringLiteral("Ctrl+F8"));
+    QCOMPARE(loaded.settingsWindowWidth(), 680);
+    QCOMPARE(loaded.settingsWindowHeight(), 730);
+    QCOMPARE(loaded.windowWidth(), 0);
+    QCOMPARE(loaded.windowHeight(), 0);
 }
 
 void TestSetting::targetLanguageRoundTrip()

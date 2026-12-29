@@ -2,134 +2,78 @@
 
 #include "providers/ThinkingPolicy.h"
 
-namespace {
-ThinkingPolicy autoPolicy(const QString& model, const QString& apiServer = "https://api.openai.com",
-                          const QString& provider = "openai")
-{
-    return ThinkingPolicyBuilder::build(provider, apiServer, model);
-}
-} // namespace
-
 class TestThinkingPolicy : public QObject
 {
     Q_OBJECT
-
 private slots:
-    void unknownNonThinkingModelIsUntouched();
-    void ollamaProviderUsesThinkFlag();
-    void deepSeekChatUsesThinkingDisabled();
-    void deepSeekReasonerUsesNoThinkTag();
-    void qwen3UsesEnableThinking();
-    void qwenQwqDetected();
-    void openAiReasoningUsesLowEffort();
-    void openRouterThinkingModelCapped();
-    void openRouterNonThinkingUntouched();
-    void fallbackKeywordHint();
-    void thinkingParamRejectionDetection();
-};
-
-void TestThinkingPolicy::unknownNonThinkingModelIsUntouched()
-{
-    const ThinkingPolicy policy = autoPolicy("gpt-3.5-turbo");
-    QVERIFY(policy.bodyParams.isEmpty());
-    QVERIFY(!policy.noThinkTag);
-    QVERIFY(!policy.directAnswerHint);
-}
-
-void TestThinkingPolicy::ollamaProviderUsesThinkFlag()
-{
-    const ThinkingPolicy policy = autoPolicy("llama3", "http://localhost:11434", "ollama");
-    QCOMPARE(policy.bodyParams.value("think"), QJsonValue(false));
-}
-
-void TestThinkingPolicy::deepSeekChatUsesThinkingDisabled()
-{
-    const ThinkingPolicy policy = autoPolicy("deepseek-chat");
-    QCOMPARE(policy.bodyParams.value("thinking").toObject().value("type"), QJsonValue("disabled"));
-    QVERIFY(!policy.noThinkTag);
-}
-
-void TestThinkingPolicy::deepSeekReasonerUsesNoThinkTag()
-{
-    const ThinkingPolicy policy = autoPolicy("deepseek-r1-0528");
-    QVERIFY(policy.bodyParams.isEmpty());
-    QVERIFY(policy.noThinkTag);
-
-    const ThinkingPolicy reasoner = autoPolicy("deepseek-reasoner");
-    QVERIFY(reasoner.noThinkTag);
-}
-
-void TestThinkingPolicy::qwen3UsesEnableThinking()
-{
-    const ThinkingPolicy policy = autoPolicy("qwen3-8b");
-    QCOMPARE(policy.bodyParams.value("enable_thinking"), QJsonValue(false));
-    QVERIFY(policy.noThinkTag);
-}
-
-void TestThinkingPolicy::qwenQwqDetected()
-{
-    const ThinkingPolicy policy = autoPolicy("qwq-32b");
-    QCOMPARE(policy.bodyParams.value("enable_thinking"), QJsonValue(false));
-    QVERIFY(policy.noThinkTag);
-}
-
-void TestThinkingPolicy::openAiReasoningUsesLowEffort()
-{
-    for (const QString& model : {QString("o1-mini"), QString("o3"), QString("o4-mini"), QString("gpt-5")}) {
-        const ThinkingPolicy policy = autoPolicy(model);
-        QCOMPARE(policy.bodyParams.value("reasoning_effort"), QJsonValue("low"));
+    void requestParameters_data()
+    {
+        QTest::addColumn<QString>("provider");
+        QTest::addColumn<QString>("host");
+        QTest::addColumn<QString>("model");
+        QTest::addColumn<QJsonObject>("parameters");
+        QTest::addColumn<bool>("tag");
+        const QString api = "openai";
+        const QString direct = "https://api.openai.com";
+        const QString router = "https://openrouter.ai/api/v1";
+        const QJsonObject none{{"reasoning_effort", "none"}};
+        const QJsonObject low{{"reasoning_effort", "low"}};
+        const QJsonObject minimal{{"reasoning_effort", "minimal"}};
+        const QJsonObject disabled{{"thinking", QJsonObject{{"type", "disabled"}}}};
+        const QJsonObject qwen{{"enable_thinking", false}};
+        const QJsonObject routerOff{{"reasoning", QJsonObject{{"effort", "none"}}}};
+        const QJsonObject routerLow{{"reasoning", QJsonObject{{"effort", "low"}}}};
+        QTest::newRow("unknown") << api << direct << QString("gpt-3.5-turbo") << QJsonObject{} << false;
+        QTest::newRow("ollama") << QString("ollama") << direct << QString("llama3") << none << false;
+        QTest::newRow("ollama-gpt-oss") << QString("ollama") << direct << QString("gpt-oss:20b") << low << false;
+        QTest::newRow("deepseek") << api << direct << QString("deepseek-chat") << disabled << false;
+        QTest::newRow("r1") << api << direct << QString("deepseek-r1-0528") << QJsonObject{} << true;
+        QTest::newRow("reasoner") << api << direct << QString("deepseek-reasoner") << QJsonObject{} << true;
+        QTest::newRow("qwen") << api << direct << QString("Qwen/Qwen3-8B") << qwen << true;
+        QTest::newRow("qwq") << api << direct << QString("qwq-32b") << qwen << true;
+        QTest::newRow("o3") << api << direct << QString("o3") << low << false;
+        QTest::newRow("o4") << api << direct << QString("o4-mini") << low << false;
+        QTest::newRow("gpt5") << api << direct << QString("gpt-5") << minimal << false;
+        QTest::newRow("gpt5mini") << api << direct << QString("gpt-5-mini") << minimal << false;
+        QTest::newRow("gpt5.1") << api << direct << QString("gpt-5.1") << none << false;
+        QTest::newRow("gpt5.4") << api << direct << QString("gpt-5.4-mini") << none << false;
+        QTest::newRow("gpt5pro") << api << direct << QString("gpt-5-pro") << QJsonObject{} << false;
+        QTest::newRow("router-qwen") << api << router << QString("qwen/qwen3-8b") << routerOff << true;
+        QTest::newRow("router-deepseek") << api << router << QString("deepseek/deepseek-chat") << routerOff << false;
+        QTest::newRow("router-openai") << api << router << QString("openai/gpt-5.2") << routerOff << false;
+        QTest::newRow("router-required") << api << router << QString("deepseek/deepseek-r1") << routerLow << true;
+        QTest::newRow("router-alias") << api << router << QString("some-alias") << QJsonObject{} << false;
     }
-}
 
-void TestThinkingPolicy::openRouterThinkingModelCapped()
-{
-    const ThinkingPolicy policy = autoPolicy("qwen3-8b", "https://openrouter.ai/api/v1");
-    QCOMPARE(policy.bodyParams.value("reasoning").toObject().value("effort"), QJsonValue("low"));
+    void requestParameters()
+    {
+        QFETCH(QString, provider);
+        QFETCH(QString, host);
+        QFETCH(QString, model);
+        QFETCH(QJsonObject, parameters);
+        QFETCH(bool, tag);
+        const auto policy = ThinkingPolicyBuilder::build(provider, host, model);
+        QCOMPARE(policy.bodyParams, parameters);
+        QCOMPARE(policy.promptSuffix().contains("/no_think"), tag);
+        QVERIFY(policy.promptSuffix().contains("final answer only"));
+    }
 
-    const ThinkingPolicy deepseek = autoPolicy("deepseek-chat", "https://openrouter.ai/api/v1");
-    QCOMPARE(deepseek.bodyParams.value("reasoning").toObject().value("effort"), QJsonValue("low"));
-}
-
-void TestThinkingPolicy::openRouterNonThinkingUntouched()
-{
-    const ThinkingPolicy policy = autoPolicy("some-alias-model", "https://openrouter.ai/api/v1");
-    QVERIFY(policy.bodyParams.isEmpty());
-}
-
-void TestThinkingPolicy::fallbackKeywordHint()
-{
-    // Keyword-matched thinking model without a vendor-specific parameter
-    // gets the safe prompt-level hint only.
-    const ThinkingPolicy policy = autoPolicy("minimax-m1");
-    QVERIFY(policy.bodyParams.isEmpty());
-    QVERIFY(policy.directAnswerHint);
-}
-
-void TestThinkingPolicy::thinkingParamRejectionDetection()
-{
-    // Rejections naming a thinking parameter: retry candidates.
-    QVERIFY(ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("Unknown parameter: 'enable_thinking'")));
-    QVERIFY(ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("Extra fields not permitted [input: enable_thinking]")));
-    QVERIFY(ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("Extra inputs are not permitted [type=extra_forbidden, loc=['body', 'enable_thinking']]")));
-    QVERIFY(ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("Unrecognized request argument supplied: reasoning_effort")));
-    QVERIFY(ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("this model does not support the thinking parameter")));
-    QVERIFY(ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("Invalid parameter: 'think'")));
-
-    // Unrelated failures must not trigger a retry.
-    QVERIFY(!ThinkingPolicyBuilder::isThinkingParamRejection(QStringLiteral("Incorrect API key provided")));
-    QVERIFY(!ThinkingPolicyBuilder::isThinkingParamRejection(QStringLiteral("model `foo` not found")));
-    QVERIFY(!ThinkingPolicyBuilder::isThinkingParamRejection(QStringLiteral("Request failed")));
-    QVERIFY(!ThinkingPolicyBuilder::isThinkingParamRejection(QStringLiteral("streaming not supported")));
-    QVERIFY(!ThinkingPolicyBuilder::isThinkingParamRejection(
-        QStringLiteral("Unknown parameter: 'temperature'")));
-    QVERIFY(!ThinkingPolicyBuilder::isThinkingParamRejection(QStringLiteral("")));
-}
+    void thinkingParamRejectionDetection()
+    {
+        using Policy = ThinkingPolicyBuilder;
+        QVERIFY(Policy::isThinkingParamRejection("Unknown parameter: 'enable_thinking'", "enable_thinking"));
+        QVERIFY(Policy::isThinkingParamRejection("Extra fields not permitted [input: enable_thinking]", "enable_thinking"));
+        QVERIFY(Policy::isThinkingParamRejection("extra_forbidden, loc=['body', 'enable_thinking']", "enable_thinking"));
+        QVERIFY(Policy::isThinkingParamRejection("Unrecognized request argument: reasoning_effort", "reasoning_effort"));
+        QVERIFY(Policy::isThinkingParamRejection("model does not support the thinking parameter", "thinking"));
+        QVERIFY(!Policy::isThinkingParamRejection("Incorrect API key provided", "thinking"));
+        QVERIFY(!Policy::isThinkingParamRejection("model `foo` not found", "thinking"));
+        QVERIFY(!Policy::isThinkingParamRejection("streaming not supported", "reasoning"));
+        QVERIFY(!Policy::isThinkingParamRejection("Unknown parameter: 'temperature'", "thinking"));
+        QVERIFY(!Policy::isThinkingParamRejection("Unsupported parameter: reasoning_effort", "reasoning"));
+        QVERIFY(!Policy::isThinkingParamRejection("", "reasoning"));
+    }
+};
 
 QTEST_MAIN(TestThinkingPolicy)
 #include "tst_thinkingpolicy.moc"

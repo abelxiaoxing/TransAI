@@ -35,6 +35,7 @@ const char kShortCutKey[] = "shortCut";
 const char kProviderKey[] = "provider";
 const char kDisplayLanguageKey[] = "displayLanguage";
 const char kScreenshotShortCutKey[] = "screenshotShortCut";
+const char kExtractTextShortCutKey[] = "extractTextShortCut";
 const char kScreenshotTranslateModeKey[] = "screenshotTranslateMode";
 const char kScreenshotVisionModelKey[] = "screenshotVisionModel";
 const char kScreenshotMaxImageWidthKey[] = "screenshotMaxImageWidth";
@@ -43,6 +44,8 @@ const char kVisionModelCapabilitiesKey[] = "visionModelCapabilities";
 const char kTargetLanguageKey[] = "targetLanguage";
 const char kWindowWidthKey[] = "windowWidth";
 const char kWindowHeightKey[] = "windowHeight";
+const char kSettingsWindowWidthKey[] = "settingsWindowWidth";
+const char kSettingsWindowHeightKey[] = "settingsWindowHeight";
 const char kAutoStartKey[] = "autoStart";
 const char kAutoCheckUpdatesKey[] = "autoCheckUpdates";
 const char kUpdateMirrorModeKey[] = "updateMirrorMode";
@@ -162,6 +165,9 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
     // Window geometry: 0 = not set (QML falls back to its default geometry).
     _windowWidth = 0;
     _windowHeight = 0;
+    _settingsWindowWidth = 0;
+    _settingsWindowHeight = 0;
+    loadShortcuts({});
     // System & update defaults.
     _autoStart = false;
     _autoCheckUpdates = true;
@@ -206,6 +212,22 @@ QString Setting::normalizedDisplayLanguage(const QString& language)
         return QStringLiteral("zh-CN");
     }
     return QStringLiteral("en");
+}
+
+void Setting::loadShortcuts(const QJsonObject& obj)
+{
+    // A new default must never take a chord from an existing custom binding.
+    const auto shortcut = [&obj](const char* key, const QString& fallback) {
+        if (obj.contains(key)) return obj.value(key).toString();
+        for (const char* other : {kShortCutKey, kScreenshotShortCutKey, kExtractTextShortCutKey}) {
+            if (obj.value(other).toString().trimmed().compare(fallback, Qt::CaseInsensitive) == 0)
+                return QString();
+        }
+        return fallback;
+    };
+    _shortCut = shortcut(kShortCutKey, QStringLiteral("Alt+E"));
+    _screenshotShortCut = shortcut(kScreenshotShortCutKey, QStringLiteral("Alt+D"));
+    _extractTextShortCut = shortcut(kExtractTextShortCutKey, QStringLiteral("Alt+F"));
 }
 
 bool Setting::loadConfig()
@@ -305,11 +327,8 @@ bool Setting::loadConfig()
         _ollamaApiServer = ProviderDefaults::ollamaApiServer();
     }
     _ollamaModel = obj.value(kOllamaModelKey).toString();
-    _shortCut = obj.value(kShortCutKey).toString();
+    loadShortcuts(obj);
 
-    // Screenshot translation keys (absent = defaults; older configs keep
-    // working unchanged).
-    _screenshotShortCut = obj.value(kScreenshotShortCutKey).toString();
     const QString mode = obj.value(kScreenshotTranslateModeKey).toString().trimmed().toLower();
     _screenshotTranslateMode = (mode == QLatin1String("vision") || mode == QLatin1String("ocr"))
         ? mode
@@ -349,10 +368,14 @@ bool Setting::loadConfig()
     _targetLanguage = obj.value(kTargetLanguageKey).toString();
 
     // Window geometry (absent/invalid = 0, QML falls back to its defaults).
-    const int windowWidth = obj.value(kWindowWidthKey).toInt(0);
-    _windowWidth = (windowWidth >= kMinWindowWidth && windowWidth <= kMaxWindowWidth) ? windowWidth : 0;
-    const int windowHeight = obj.value(kWindowHeightKey).toInt(0);
-    _windowHeight = (windowHeight >= kMinWindowHeight && windowHeight <= kMaxWindowHeight) ? windowHeight : 0;
+    const auto dimension = [&obj](const char* key, int minimum, int maximum) {
+        const int value = obj.value(key).toInt();
+        return value >= minimum && value <= maximum ? value : 0;
+    };
+    _windowWidth = dimension(kWindowWidthKey, kMinWindowWidth, kMaxWindowWidth);
+    _windowHeight = dimension(kWindowHeightKey, kMinWindowHeight, kMaxWindowHeight);
+    _settingsWindowWidth = dimension(kSettingsWindowWidthKey, kMinWindowWidth, kMaxWindowWidth);
+    _settingsWindowHeight = dimension(kSettingsWindowHeightKey, kMinWindowHeight, kMaxWindowHeight);
 
     // Launch-at-login & auto-update settings (absent = defaults).
     const bool parsedAutoStart = obj.value(kAutoStartKey).toBool(false);
@@ -485,6 +508,7 @@ void Setting::updateConfig()
         {kOllamaApiServerKey, _ollamaApiServer},
         {kOllamaModelKey, _ollamaModel},
         {kScreenshotShortCutKey, _screenshotShortCut},
+        {kExtractTextShortCutKey, _extractTextShortCut},
         {kScreenshotTranslateModeKey, _screenshotTranslateMode},
         {kScreenshotVisionModelKey, _screenshotVisionModel},
         {kScreenshotMaxImageWidthKey, _screenshotMaxImageWidth},
@@ -492,6 +516,8 @@ void Setting::updateConfig()
         {kTargetLanguageKey, _targetLanguage},
         {kWindowWidthKey, _windowWidth},
         {kWindowHeightKey, _windowHeight},
+        {kSettingsWindowWidthKey, _settingsWindowWidth},
+        {kSettingsWindowHeightKey, _settingsWindowHeight},
         {kAutoStartKey, _autoStart},
         {kAutoCheckUpdatesKey, _autoCheckUpdates},
         {kUpdateMirrorModeKey, _updateMirrorMode},

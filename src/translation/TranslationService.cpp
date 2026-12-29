@@ -1,10 +1,6 @@
 #include "translation/TranslationService.h"
 
-#include <QJsonObject>
-
 #include "providers/ProviderDefaults.h"
-#include "providers/ProviderEndpointBuilder.h"
-#include "providers/ProviderRequest.h"
 #include "providers/ThinkingPolicy.h"
 #include "translation/PromptBuilder.h"
 
@@ -56,35 +52,7 @@ void TranslationService::translate(const TranslationRequest& request)
 
 TranslationService::PendingRequest TranslationService::buildPendingRequest(const TranslationRequest& request) const
 {
-    // Decide how to suppress/minimize model thinking for this endpoint/model
-    // (e.g. thinking.type=disabled for DeepSeek chat, enable_thinking=false
-    // for Qwen3, think=false for Ollama, reasoning_effort=low for o-series).
-    // Fully automatic: the policy is derived from provider/host/model only.
-    ThinkingPolicy thinkingPolicy = ThinkingPolicyBuilder::build(
-        request.provider, request.apiServer, request.model);
-    // Translation is a deterministic task: always instruct the model (prompt
-    // level) to skip its reasoning process.
-    thinkingPolicy.directAnswerHint = true;
-
-    PendingRequest pending;
-    pending.networkRequest = ProviderRequest::json(
-        ProviderEndpointBuilder::buildChatCompletionUrl(request.apiServer, request.provider), request.provider, request.apiKey);
-
-    const QJsonValue messages = PromptBuilder::buildMessages(request, thinkingPolicy);
-
-    pending.body.insert(QStringLiteral("model"), request.model);
-    pending.body.insert(QStringLiteral("stream"), true);
-    for (auto it = thinkingPolicy.bodyParams.constBegin(); it != thinkingPolicy.bodyParams.constEnd(); ++it) {
-        pending.body.insert(it.key(), it.value());
-    }
-    pending.body.insert(QStringLiteral("messages"), messages);
-
-    // Transparent-retry fallback for endpoints that reject the thinking
-    // fields: identical body minus those fields (equal when none were added).
-    pending.bodyWithoutThinking = pending.body;
-    for (auto it = thinkingPolicy.bodyParams.constBegin(); it != thinkingPolicy.bodyParams.constEnd(); ++it) {
-        pending.bodyWithoutThinking.remove(it.key());
-    }
-
-    return pending;
+    const auto policy = ThinkingPolicyBuilder::build(request.provider, request.apiServer, request.model);
+    return chatRequest(request.provider, request.apiServer, request.apiKey, request.model,
+                       PromptBuilder::buildMessages(request, policy), policy.bodyParams);
 }

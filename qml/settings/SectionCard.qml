@@ -1,27 +1,20 @@
 import QtQuick
 import ".."
 
-// Settings-page card container: clean graphite surface with subtle header
-// typography and vertically-stacked SettingsRow body.
-Rectangle {
+// Shared glass cards keep the settings fields aligned across sections.
+GlassSurface {
     id: card
 
     readonly property color accent: ThemeColors.accent
     readonly property color accentHover: ThemeColors.accentHover
     readonly property color accentPurple: ThemeColors.accentPurple
     readonly property color foreground: ThemeColors.foreground
-    readonly property color cardColor: ThemeColors.cardColor
     readonly property int fontSizeLarge: 13
-    readonly property real radiusLarge: 10
     // Shared control-column alignment across all SettingsRow entries.
     readonly property real fieldColumnX: I18n.isChinese ? 88 : 114
 
     width: parent ? parent.width : 0
     height: cardColumn.height + 24
-    radius: radiusLarge
-    color: cardColor
-    border.width: 1
-    border.color: ThemeColors.border
 
     default property alias contentData: bodyColumn.data
     property string title: ""

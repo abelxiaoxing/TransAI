@@ -1,16 +1,6 @@
 #include "translation/PromptBuilder.h"
 
 namespace {
-// DeepSeek R1 reasoner models disable their reasoning process when the
-// system/user prompt contains this tag (R1-0528+).
-const char kNoThinkTag[] = " /no_think";
-
-// Prompt-level fallback for models/endpoints without a thinking parameter:
-// ask the model to skip its reasoning process and answer directly.
-const char kDirectAnswerHint[] =
-    " Respond directly with the final answer only. "
-    "Do not show any thinking, reasoning, chain-of-thought or analysis steps.";
-
 QString effectiveTargetLanguage(const QString& targetLanguage)
 {
     const QString trimmed = targetLanguage.trimmed();
@@ -29,13 +19,7 @@ QJsonArray PromptBuilder::buildMessages(const TranslationRequest& request, const
                                    "do not include the tags.").arg(targetLanguage);
     const QString userMsg = "<text_to_translate>" + request.text + "</text_to_translate>";
 
-    // Apply thinking suppression at the prompt level (safe for any model).
-    if (policy.noThinkTag) {
-        systemPrompt += kNoThinkTag;
-    }
-    if (policy.directAnswerHint) {
-        systemPrompt += kDirectAnswerHint;
-    }
+    systemPrompt += policy.promptSuffix();
 
     messages.append(createMessage("system", systemPrompt));
     messages.append(createMessage("user", userMsg));

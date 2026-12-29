@@ -400,6 +400,10 @@ void SelectionTextProvider::requestNativeSelectedText()
         } else if (request == m_request) {
             m_nativeDeadline.stop();
             const auto selection = watcher->result();
+            if (selection.permissionRequired) {
+                emit selectedTextFailed(selection.error, true);
+                return;
+            }
 #ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
             if (selection.canFallbackToCopy && QStringView(selection.text).trimmed().isEmpty()) {
                 startWindowsCopyFallback(request, selection.error, targetWindow);

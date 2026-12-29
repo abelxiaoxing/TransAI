@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtQuick.Layouts
-import Qt.labs.platform
 
 import TransAI
 
@@ -11,18 +10,16 @@ Window {
     id: mainWindow
     visible: !startHidden
     // Frameless across all platforms (Windows, Wayland, X11, macOS) so the
-    // custom 38px toolbar is the sole chrome — no double title bars or Qt CSD.
+    // custom toolbar is the sole chrome — no double title bars or Qt CSD.
     flags: Qt.Window | Qt.FramelessWindowHint
-    // Geometry comes from Setting (single source of truth: the same constants
-    // clamp the persisted size on load). The width/height bindings are
-    // deliberately broken by the WM on user resize and by the restore below.
+    // Initial constraints are shared with configuration validation.
     width: setting.defaultWindowWidth
     height: setting.defaultWindowHeight
     minimumWidth: setting.minWindowWidth
     minimumHeight: setting.minWindowHeight
     title: "TransAI"
 
-    color: windowDismiss.useTransparentRoundedWindow ? "transparent" : ThemeColors.background
+    color: "transparent"
 
     property bool isDraggingWindow: false
     property bool usingSystemMove: false
@@ -41,6 +38,7 @@ Window {
     property double lastPointerLeaveMs: -1
     // 后台静默检查发现新版本时，若窗口当前隐藏（如开机自启到托盘），待下次打开窗口时自动弹出提示。
     property bool pendingUpdatePrompt: false
+    property string captureCommand: ""
     readonly property bool hasUpdateService: typeof updateService !== "undefined" && updateService !== null
     readonly property bool updateBlocksAutoHide: updateOverlay.shown || (hasUpdateService && updateService.downloadingOrInstalling)
 
@@ -54,11 +52,38 @@ Window {
         })
     }
 
+    WindowGeometry {
+        id: sizing
+        host: mainWindow
+        translator: appView
+        inSettings: pageStack.currentIndex === 1
+        resizing: mainWindow.manualResizeEdges !== 0 || windowDismiss.systemSizing
+        prompting: updateOverlay.shown
+    }
+
+    function openSettings() {
+        if (sizing.inSettings) return
+        selectionTextProvider.cancelRequest()
+        sizing.enterSettings()
+        settingView.reload()
+        pageStack.currentIndex = 1
+    }
+
+    function openTranslator() {
+        if (!sizing.inSettings) return
+        settingView.hotkeys.releaseFocus()
+        settingView.flushPendingSave()
+        pageStack.currentIndex = 0
+        sizing.leaveSettings()
+    }
+
     function showMainWindow() {
         closeWindowAnimation.stop()
+        const wasHidden = !mainWindow.visible
         mainWindow.opacity = 1
         lastPointerLeaveMs = -1
         mainWindow.show()
+        if (wasHidden) reveal.restart()
         mainWindow.raise()
         mainWindow.requestActivate()
         windowDismiss.ensureWindowVisible(mainWindow)
@@ -80,23 +105,18 @@ Window {
 
     function handleApplicationCommand(command) {
         console.debug("Application command:", command)
+        if (captureCommand || screenshotCapture.captureInProgress) return
         if (command === "translate-selection") {
             selectionTextProvider.requestSelectedText()
-        } else if (command === "translate-screenshot") {
-            startScreenshotCapture()
+        } else if (command === "translate-screenshot" || command === "extract-text") {
+            captureCommand = command
+            selectionTextProvider.cancelRequest()
+            closeWindowAnimation.stop()
+            mainWindow.visible = false
+            screenshotDelayTimer.restart()
         } else if (command === "show") {
             showMainWindow()
         }
-    }
-
-    function startScreenshotCapture() {
-        if (screenshotCapture.captureInProgress) {
-            return
-        }
-        selectionTextProvider.cancelRequest()
-        closeWindowAnimation.stop()
-        mainWindow.visible = false
-        screenshotDelayTimer.restart()
     }
 
     property var regionOverlays: []
@@ -128,7 +148,8 @@ Window {
         }
         if (regionOverlays.length === 0) {
             screenshotCapture.cancelRegionSelection()
-            appView.showScreenshotError(I18n.t("Screen capture is not available on this platform"))
+            mainWindow.openTranslator()
+            appView.showScreenshotError("Screen capture is not available on this platform")
             mainWindow.showMainWindow()
         }
     }
@@ -141,6 +162,7 @@ Window {
     }
 
     function beginWindowDrag(globalX, globalY) {
+        sizing.interrupt()
         closeWindowAnimation.stop()
         mainWindow.opacity = 1
         dragStateResetTimer.stop()
@@ -152,7 +174,7 @@ Window {
         usingSystemMove = mainWindow.startSystemMove()
         if (usingSystemMove) {
             systemDragStartedAt = Date.now()
-            // Windows/macOS run system move synchronously until mouse release.
+            // On Windows/macOS the system takes ownership of the pointer grab.
             // Wayland/X11 run asynchronously; do not reset mid-drag on a timer.
             if (syncSystemMove) {
                 finishWindowDrag()
@@ -180,7 +202,8 @@ Window {
         usingSystemResize = mainWindow.startSystemResize(edges)
         if (usingSystemResize) {
             systemDragStartedAt = Date.now()
-            // Windows runs system resize synchronously; Wayland/X11 run async.
+            // Windows releases the QML grab and posts a native resize command.
+            // Its actual sizing interval is reported by windowDismiss.
             // macOS returns false and falls through to updateWindowResize().
             if (Qt.platform.os === "windows") {
                 finishWindowDrag()
@@ -237,34 +260,26 @@ Window {
 
     GlobalShortcutManager {
         id: shortcutManager
-        onShortcutActivated: function(actionId) {
-            if (actionId === "translateSelection") {
-                mainWindow.handleApplicationCommand("translate-selection")
-            } else if (actionId === "translateScreenshot") {
-                mainWindow.handleApplicationCommand("translate-screenshot")
-            }
-        }
-        onShortcutRegisterFailed: function(actionId, reason) {
-            console.warn("Shortcut registration failed", actionId, reason)
-            if (actionId === "translateScreenshot") {
-                settingView.screenshotHotkeyError = reason
-            } else {
-                settingView.hotkeyError = reason
-            }
-        }
+        onShortcutActivated: actionId => mainWindow.handleApplicationCommand(actionId)
+        onShortcutRegisterFailed: (actionId, reason) => console.warn("Shortcut registration failed", actionId, reason)
     }
 
     ScreenshotCaptureService {
         id: screenshotCapture
         onImageCaptured: function(image) {
+            const command = mainWindow.captureCommand
+            mainWindow.captureCommand = ""
+            mainWindow.openTranslator()
+            if (command === "extract-text") appView.startTextExtraction(image)
+            else appView.startScreenshotTranslation(image)
             mainWindow.showMainWindow()
-            appView.startScreenshotTranslation(image)
         }
-        onCaptureCanceled: {}
+        onCaptureCanceled: mainWindow.captureCommand = ""
         onCaptureFailed: function(reason) {
-            console.warn("Screenshot capture failed", reason)
-            mainWindow.showMainWindow()
+            mainWindow.captureCommand = ""
+            mainWindow.openTranslator()
             appView.showScreenshotError(reason)
+            mainWindow.showMainWindow()
         }
         onRegionSelectionRequested: {
             mainWindow.openRegionSelection()
@@ -286,14 +301,14 @@ Window {
     SelectionTextProvider {
         id: selectionTextProvider
         onSelectedTextReady: function(text) {
-            screenshotDelayTimer.stop()
+            mainWindow.openTranslator()
             appView.translateSelection(text)
             mainWindow.showMainWindow()
         }
-        onSelectedTextFailed: function(reason) {
-            console.warn("Selected text unavailable", reason)
-            appView.showSelectionError(reason)
+        onSelectedTextFailed: function(reason, permissionRequired) {
+            mainWindow.openTranslator()
             mainWindow.showMainWindow()
+            appView.showManualInput(permissionRequired ? reason : "")
         }
     }
 
@@ -314,6 +329,7 @@ Window {
             }
         }
         function onReadyToRestartForUpdate() {
+            sizing.flush()
             settingView.flushPendingSave()
             appCommandServer.stop()
             Qt.quit()
@@ -368,7 +384,7 @@ Window {
     }
 
     QtObject {
-        id: shortcutRegistrar
+        id: registrar
         property string lastError: ""
 
         function setShortcut(actionId, shortcut) {
@@ -386,14 +402,8 @@ Window {
     }
 
     Component.onCompleted: {
-        if (setting.windowWidth > 0) {
-            mainWindow.width = setting.windowWidth
-        }
-        if (setting.windowHeight > 0) {
-            mainWindow.height = setting.windowHeight
-        }
-        shortcutRegistrar.setShortcut("translateSelection", setting.shortCut)
-        shortcutRegistrar.setShortcut("translateScreenshot", setting.screenshotShortCut)
+        sizing.initialize()
+        settingView.hotkeys.load(true)
         if (initialCommand.length > 0) {
             Qt.callLater(function() {
                 mainWindow.handleApplicationCommand(initialCommand)
@@ -404,17 +414,10 @@ Window {
         }
     }
 
-    onWidthChanged: geometrySaveTimer.restart()
-    onHeightChanged: geometrySaveTimer.restart()
-    Timer {
-        id: geometrySaveTimer
-        interval: 1000
-        repeat: false
-        onTriggered: {
-            setting.windowWidth = mainWindow.width
-            setting.windowHeight = mainWindow.height
-            setting.updateConfig()
-        }
+    ParallelAnimation {
+        id: reveal
+        NumberAnimation { target: windowFrame; property: "opacity"; from: 0.3; to: 1; duration: 120 }
+        NumberAnimation { target: windowFrame; property: "scale"; from: 0.985; to: 1; duration: 120; easing.type: Easing.OutQuad }
     }
 
     Timer {
@@ -438,7 +441,7 @@ Window {
             target: mainWindow
             property: "opacity"
             to: 0
-            duration: 180
+            duration: 100
             easing.type: Easing.OutQuad
         }
 
@@ -451,6 +454,7 @@ Window {
     }
 
     onClosing: {
+        sizing.flush()
         settingView.flushPendingSave()
     }
 
@@ -494,7 +498,7 @@ Window {
         id: windowFrame
         anchors.fill: parent
         radius: windowDismiss.useTransparentRoundedWindow ? 12 : 0
-        color: ThemeColors.background
+        color: "transparent"
         clip: true
         focus: true
 
@@ -542,47 +546,19 @@ Window {
             onCanceled: mainWindow.cancelWindowDrag()
         }
 
-        SystemTrayIcon {
-            id: trayIcon
-            visible: true
-            icon.source: Qt.platform.os === "macos" ? "qrc:///res/tray.png" : "qrc:///res/tray-color.png"
-
-            menu: Menu {
-                MenuItem {
-                    text: I18n.t("Translate selection")
-                    onTriggered: mainWindow.handleApplicationCommand("translate-selection")
-                }
-                MenuItem {
-                    text: I18n.t("Translate screenshot")
-                    onTriggered: mainWindow.handleApplicationCommand("translate-screenshot")
-                }
-                MenuItem {
-                    text: I18n.t("Show")
-                    onTriggered: mainWindow.showMainWindow()
-                }
-                MenuItem {
-                    text: I18n.t("Check for Updates")
-                    onTriggered: {
-                        settingView.reload()
-                        pageStack.currentIndex = 1
-                        mainWindow.showMainWindow()
-                        if (mainWindow.hasUpdateService) {
-                            updateService.checkForUpdates(false)
-                        }
-                    }
-                }
-                MenuItem {
-                    text: I18n.t("Quit")
-                    onTriggered: {
-                        settingView.flushPendingSave()
-                        Qt.quit()
-                    }
-                }
-            }
-
-            onActivated: function(reason) {
-                if (reason !== SystemTrayIcon.Context) {
+        Loader {
+            active: !["offscreen", "minimal", "dummy"].includes(Qt.platform.pluginName)
+            sourceComponent: AppTray {
+                onCommand: name => mainWindow.handleApplicationCommand(name)
+                onCheckForUpdates: {
+                    mainWindow.openSettings()
                     mainWindow.showMainWindow()
+                    if (mainWindow.hasUpdateService) updateService.checkForUpdates(false)
+                }
+                onQuitRequested: {
+                    sizing.flush()
+                    settingView.flushPendingSave()
+                    Qt.quit()
                 }
             }
         }
@@ -590,36 +566,42 @@ Window {
         StackLayout {
             id: pageStack
             currentIndex: 0
+            onCurrentIndexChanged: pageFade.restart()
+            NumberAnimation {
+                id: pageFade
+                target: pageStack
+                property: "opacity"
+                from: 0.7; to: 1
+                duration: 150
+            }
             anchors.fill: parent
 
             AppView {
                 id: appView
                 cornerRadius: windowFrame.radius
+                nativeGlass: windowDismiss.nativeGlass
+                onDesiredWindowHeightChanged: sizing.fitSoon()
+                onSessionStarted: sizing.beginSession()
                 onCancelPendingSelection: selectionTextProvider.cancelRequest()
                 onDragStarted: function(gx, gy) { mainWindow.beginWindowDrag(gx, gy) }
                 onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }
                 onDragEnded: mainWindow.finishWindowDrag()
                 onDragCanceled: mainWindow.cancelWindowDrag()
-                onSettingClicked: {
-                    settingView.reload()
-                    pageStack.currentIndex = 1
-                }
+                onSettingClicked: mainWindow.openSettings()
             }
 
             SettingView {
                 id: settingView
                 cornerRadius: windowFrame.radius
-                shortcutRegistrar: shortcutRegistrar
+                nativeGlass: windowDismiss.nativeGlass
+                shortcutRegistrar: registrar
                 hotkeysSupported: shortcutManager.hotkeysSupported
                 onDragStarted: function(gx, gy) { mainWindow.beginWindowDrag(gx, gy) }
                 onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }
                 onDragEnded: mainWindow.finishWindowDrag()
                 onDragCanceled: mainWindow.cancelWindowDrag()
                 onUpdateNowRequested: updateOverlay.openAndStartUpdate()
-                onBackClicked: {
-                    settingView.flushPendingSave()
-                    pageStack.currentIndex = 0
-                }
+                onBackClicked: mainWindow.openTranslator()
             }
         }
 
@@ -636,7 +618,7 @@ Window {
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.leftMargin: 6
-            anchors.topMargin: 5
+            anchors.topMargin: 6
             iconName: mainWindow.pinned ? "pin-filled" : "pin"
             active: mainWindow.pinned
             text: mainWindow.pinned ? I18n.t("Unpin window") : I18n.t("Pin window")
@@ -651,7 +633,7 @@ Window {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.rightMargin: 6
-            anchors.topMargin: 5
+            anchors.topMargin: 6
             iconName: "close"
             iconSize: 13
             dangerHover: true

@@ -20,29 +20,18 @@ bool GlobalShortcutManager::platformSupportsHotkeys() {
     // crashes under headless platforms (offscreen/minimal), so refuse there
     // too. Real sessions report xcb / windows / cocoa.
     const QString platform = QGuiApplication::platformName().toLower();
-    return !(platform == QLatin1String("wayland") || platform == QLatin1String("offscreen") ||
+    return !(platform.startsWith(QLatin1String("wayland")) || platform == QLatin1String("offscreen") ||
              platform == QLatin1String("minimal") || platform == QLatin1String("dummy"));
 }
 
-QString GlobalShortcutManager::actionLabel(const QString& actionId) {
-    // Kept in sync with the tray menu wording so the message names a feature
-    // the user can find in the UI.
-    if (actionId == QLatin1String("translateSelection")) {
-        return QStringLiteral("Translate selection");
-    }
-    if (actionId == QLatin1String("translateScreenshot")) {
-        return QStringLiteral("Translate screenshot");
-    }
-    return actionId;
-}
-
 QString GlobalShortcutManager::conflictReason(const QString& conflictingActionId) {
-    // Constant sentences (the action name comes from actionLabel) so they can
-    // live in the I18n table verbatim.
-    if (conflictingActionId == QLatin1String("translateSelection")) {
+    if (conflictingActionId == QLatin1String("extract-text")) {
+        return QStringLiteral("This shortcut is already assigned to Extract text");
+    }
+    if (conflictingActionId == QLatin1String("translate-selection")) {
         return QStringLiteral("This shortcut is already assigned to Translate selection");
     }
-    if (conflictingActionId == QLatin1String("translateScreenshot")) {
+    if (conflictingActionId == QLatin1String("translate-screenshot")) {
         return QStringLiteral("This shortcut is already assigned to Translate screenshot");
     }
     return QStringLiteral("This shortcut is already assigned to another action");

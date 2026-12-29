@@ -6,160 +6,90 @@
 #include "providers/ProviderDefaults.h"
 
 namespace {
-
-bool containsAny(const QString& value, const QStringList& needles)
+QString openAiEffort(const QString& model)
 {
-    const QString lowered = value.toLower();
-    for (const QString& needle : needles) {
-        if (lowered.contains(needle)) {
-            return true;
-        }
-    }
-    return false;
+    // GPT-5 originally introduced minimal. 5.1+ general-purpose models
+    // support none. Pro, chat aliases and Codex have different constraints.
+    static const QRegularExpression oSeries(R"(^o[134](?:[-._]|$))");
+    if (model.contains("-pro") || model.contains("-chat")) return {};
+    if (oSeries.match(model).hasMatch() || model.startsWith("gpt-oss")) return "low";
+    if (!model.startsWith("gpt-5")) return {};
+    if (model.contains("codex")) return "low";
+    if (model.startsWith("gpt-5.")) return "none";
+    return "minimal";
+}
 }
 
-bool isDeepSeekModel(const QString& model)
+QString ThinkingPolicy::promptSuffix() const
 {
-    return model.startsWith(QLatin1String("deepseek"), Qt::CaseInsensitive);
+    QString hint = QStringLiteral(" Respond directly with the final answer only. "
+                                  "Do not show any thinking, reasoning, chain-of-thought or analysis steps.");
+    if (noThinkTag) hint += QStringLiteral(" /no_think");
+    return hint;
 }
-
-bool isDeepSeekReasonerModel(const QString& model)
-{
-    // deepseek-reasoner / deepseek-r1 / deepseek-r1-0528 / deepseek-r2 ...
-    const QString m = model.toLower();
-    return m.contains(QLatin1String("reasoner")) || m.contains(QLatin1String("r1")) || m.contains(QLatin1String("r2"));
-}
-
-bool isQwenReasoningModel(const QString& model)
-{
-    // Qwen3 family (including QwQ and *-thinking variants)
-    const QString m = model.toLower();
-    return m.contains(QLatin1String("qwen3")) || m.contains(QLatin1String("qwq"))
-        || (m.contains(QLatin1String("qwen")) && m.contains(QLatin1String("think")));
-}
-
-bool isOpenAiReasoningModel(const QString& model)
-{
-    // o1 / o1-mini / o3 / o3-mini / o4-mini / gpt-5 ...
-    static const QRegularExpression openaiReasoning("^(o1|o3|o4)(-|\\.|_|$)|^gpt-5");
-    return openaiReasoning.match(model.toLower()).hasMatch();
-}
-
-bool looksLikeThinkingModel(const QString& model)
-{
-    const QString m = model.toLower();
-    return containsAny(m, { "think", "reason", "qwq", "r1", "minimax" }) || isOpenAiReasoningModel(m);
-}
-
-// Qwen hybrid-thinking models (Qwen Cloud / DashScope OpenAI-compatible
-// endpoints, self-hosted vLLM/SGLang servers):
-//  - the top-level `enable_thinking: false` field (their docs explicitly ask
-//    for the top-level field, not chat_template_kwargs),
-//  - the /no_think prompt tag, a documented per-turn override that is safe on
-//    every Qwen endpoint.
-// Sending both layers at once guarantees suppression even when the upstream
-// only honors one of them; unknown fields are ignored by the rest (and the
-// rejected-parameter retry in TranslationService covers strict endpoints).
-void applyQwenPolicy(ThinkingPolicy& policy)
-{
-    policy.bodyParams.insert("enable_thinking", false);
-    policy.noThinkTag = true;
-}
-
-} // namespace
 
 ThinkingPolicy ThinkingPolicyBuilder::build(const QString& provider, const QString& apiServer, const QString& model)
 {
     ThinkingPolicy policy;
-
-    const QString m = model.toLower();
-    const QString normalizedProvider = provider.trimmed().toLower();
     const QString host = QUrl(apiServer).host().toLower();
+    const QString name = model.trimmed().toLower().section('/', -1).section(':', 0, 0);
+    const bool qwen = name.contains("qwen3") || name.contains("qwq")
+        || (name.contains("qwen") && name.contains("think"));
+    const bool deepSeek = name.startsWith("deepseek");
+    const bool reasoner = deepSeek && (name.contains("reasoner") || name.contains("-r1") || name.contains("-r2"));
+    const QString effort = openAiEffort(name);
+    policy.noThinkTag = qwen || reasoner;
 
-    // 1) Ollama: `think: false` disables thinking on supported models
-    //    (Qwen3/3.5+, DeepSeek-R1, GPT-OSS, GLM, Gemma3, ...) and is ignored
-    //    by models without thinking support.
-    if (ProviderDefaults::isOllamaProvider(normalizedProvider)) {
-        policy.bodyParams.insert("think", false);
-        return policy;
+    if (ProviderDefaults::isOllamaProvider(provider.trimmed().toLower())) {
+        // We use /v1/chat/completions, NOT /api/chat. `think: false` belongs
+        // to the native API and can be silently ignored on the former.
+        policy.bodyParams.insert("reasoning_effort", name.startsWith("gpt-oss") ? "low" : "none");
+    } else if (host == "openrouter.ai" || host.endsWith(".openrouter.ai")) {
+        QString level = effort;
+        if (reasoner || name.contains("qwq") || name.contains("think") || name.contains("minimax"))
+            level = "low";
+        else if (qwen || deepSeek)
+            level = "none";
+        if (!level.isEmpty()) policy.bodyParams.insert("reasoning", QJsonObject{{"effort", level}});
+    } else if (deepSeek && !reasoner) {
+        policy.bodyParams.insert("thinking", QJsonObject{{"type", "disabled"}});
+    } else if (qwen) {
+        policy.bodyParams.insert("enable_thinking", false);
+    } else if (!effort.isEmpty()) {
+        policy.bodyParams.insert("reasoning_effort", effort);
     }
-
-    // 2) OpenRouter: cap the reasoning effort to "low" for thinking models.
-    //    OpenRouter normalizes and ignores the parameter for models without
-    //    reasoning support; non-matching aliases are left untouched.
-    if (host.contains(QLatin1String("openrouter.ai"))) {
-        if (looksLikeThinkingModel(m) || isQwenReasoningModel(m) || isDeepSeekModel(m)) {
-            policy.bodyParams.insert("reasoning", QJsonObject({ { "effort", "low" } }));
-        }
-        return policy;
-    }
-
-    // 3) DeepSeek:
-    //    - chat / V3 / V4 models accept `thinking.type = "disabled"`.
-    //    - reasoner (R1/R2) models cannot be disabled through API parameters;
-    //      R1-0528+ honors the /no_think prompt tag instead.
-    if (isDeepSeekModel(m)) {
-        if (isDeepSeekReasonerModel(m)) {
-            policy.noThinkTag = true;
-        } else {
-            policy.bodyParams.insert("thinking", QJsonObject({ { "type", "disabled" } }));
-        }
-        return policy;
-    }
-
-    // 4) Qwen hybrid-thinking models (Qwen Cloud / DashScope compatible
-    //    endpoints and self-hosted vLLM/SGLang servers).
-    if (isQwenReasoningModel(m)) {
-        applyQwenPolicy(policy);
-        return policy;
-    }
-
-    // 5) OpenAI o-series / GPT-5: minimize the reasoning effort.
-    if (isOpenAiReasoningModel(m)) {
-        policy.bodyParams.insert("reasoning_effort", "low");
-        return policy;
-    }
-
-    // 6) Fallback: prompt-level nudge for any remaining thinking model.
-    //    Prompt instructions never break the request.
-    if (looksLikeThinkingModel(m)) {
-        policy.directAnswerHint = true;
-    }
-
     return policy;
 }
 
-bool ThinkingPolicyBuilder::isThinkingParamRejection(const QString& errorMessage)
+bool ThinkingPolicyBuilder::isThinkingParamRejection(const QString& errorMessage, const QString& parameter)
 {
-    if (errorMessage.trimmed().isEmpty()) {
-        return false;
+    // Require the exact parameter we sent, not just a mention of a model
+    // containing 'think' in an unrelated error (e.g. unsupported image input).
+    if (parameter.isEmpty()) return false;
+    const QString message = errorMessage.toLower();
+    const QRegularExpression field("\\b" + QRegularExpression::escape(parameter) + "\\b");
+    if (!field.match(message).hasMatch()) return false;
+    static const QRegularExpression rejection(
+        R"(unknown (parameter|field)|unexpected (parameter|field)|unrecognized|extra (fields|inputs) not permitted|extra_forbidden|invalid (parameter|value)|unsupported (parameter|value)|not supported|does not support|not allowed|supported values|must be one of)");
+    return rejection.match(message).hasMatch();
+}
+
+QJsonObject ThinkingPolicyBuilder::fallback(const QJsonObject& rejected, const QString& errorMessage)
+{
+    // Don't guess another field on strict relays. A provider explicitly
+    // listing accepted values lets the one retry still minimize reasoning.
+    const QString message = errorMessage.toLower();
+    const bool nested = rejected.contains("reasoning");
+    if (!nested && !rejected.contains("reasoning_effort")) return {};
+    const QString current = nested ? rejected.value("reasoning").toObject().value("effort").toString()
+                                   : rejected.value("reasoning_effort").toString();
+    const int options = message.indexOf(QRegularExpression("supported values|must be one of|allowed values"));
+    if (options < 0) return {};
+    for (const QString& level : {QStringLiteral("none"), QStringLiteral("minimal"), QStringLiteral("low")}) {
+        if (current != level && message.indexOf(QRegularExpression("\\b" + level + "\\b"), options) >= 0) {
+            if (nested) return {{"reasoning", QJsonObject{{"effort", level}}}};
+            return {{"reasoning_effort", level}};
+        }
     }
-
-    // The thinking-related request fields this app may add (lowercase;
-    // "think" also matches "thinking" / "enable_thinking" mentions).
-    static const QStringList kParamNames = {
-        QStringLiteral("enable_thinking"), QStringLiteral("reasoning_effort"),
-        QStringLiteral("reasoning"), QStringLiteral("thinking"), QStringLiteral("think"),
-    };
-
-    // Error-message phrases that indicate a request field was rejected as
-    // unknown/unsupported (FastAPI/pydantic relays, OpenAI, generic gateways).
-    static const QStringList kRejectionPhrases = {
-        QStringLiteral("unknown parameter"),
-        QStringLiteral("unexpected parameter"),
-        QStringLiteral("unrecognized"),
-        QStringLiteral("extra fields not permitted"),
-        QStringLiteral("extra inputs are not permitted"),
-        QStringLiteral("extra_forbidden"),
-        QStringLiteral("invalid parameter"),
-        QStringLiteral("unsupported parameter"),
-        QStringLiteral("not supported"),
-        QStringLiteral("does not support"),
-        QStringLiteral("not allowed"),
-    };
-
-    // Both a parameter name and a rejection phrase must appear: a bare
-    // rejection phrase (e.g. "streaming not supported") must not trigger a
-    // retry, and a bare parameter mention alone proves nothing either.
-    return containsAny(errorMessage, kParamNames) && containsAny(errorMessage, kRejectionPhrases);
+    return {};
 }

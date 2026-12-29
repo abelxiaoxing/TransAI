@@ -92,8 +92,12 @@ QtObject {
 
         // Hotkey card
         "Global Hotkey": "全局快捷键",
-        "SELECTION": "划词",
-        "SCREENSHOT": "截图",
+        "SELECTION": "划词翻译",
+        "SCREENSHOT": "截图翻译",
+        "EXTRACT TEXT": "截图识字",
+        "Extract text": "截图识字",
+        "Text extracted": "已识别文字",
+        "Local OCR only. Recognized text replaces the clipboard contents.": "仅在本地识字，成功后会替换剪贴板内容。",
         "Global hotkeys aren't available on Wayland. Bind shortcuts in your desktop settings to run these commands:": "Wayland 下无法注册全局快捷键。请在桌面环境的快捷键设置中绑定以下命令：",
         "Click to record a shortcut": "点击录制快捷键",
         "Unavailable on this platform": "当前平台不可用",
@@ -104,6 +108,7 @@ QtObject {
         // taken (one hotkey = one action).
         "This shortcut is already assigned to Translate selection": "该快捷键已用于“翻译选中文本”",
         "This shortcut is already assigned to Translate screenshot": "该快捷键已用于“截图翻译”",
+        "This shortcut is already assigned to Extract text": "该快捷键已用于“截图识字”",
         "This shortcut is already assigned to another action": "该快捷键已被其他功能占用",
 
         // Screenshot translation card
@@ -122,7 +127,6 @@ QtObject {
 
         // Main view
         "Quick Translate": "快速翻译",
-        "Selection unavailable": "无法获取选中文本",
         "Translating...": "翻译中…",
         "Error": "错误",
         "Stopped": "已停止",
@@ -135,8 +139,6 @@ QtObject {
         "Type or paste text to translate...": "输入或粘贴要翻译的内容…",
         "Expand source": "展开原文",
         "Collapse source": "收起原文",
-        "Translation will appear here": "译文将显示在这里",
-        "You can type or paste text above to translate.": "可以直接在上方输入或粘贴文本进行翻译。",
         "Copy": "复制",
         "Copied": "已复制",
         "Copied ✓": "已复制 ✓",
@@ -147,7 +149,7 @@ QtObject {
         "No history yet": "暂无历史记录",
         "Could not clear history. Check disk space and file permissions.": "未能清空历史记录，请检查磁盘空间和文件权限。",
         "[Screenshot]": "[截图]",
-        "Screenshot image": "截图图像",
+        "Return to text input": "返回文字输入",
         "Copy command": "复制命令",
         "MODE": "模式",
         "Vision model": "视觉模型",
@@ -245,7 +247,7 @@ QtObject {
         "Self-update is not supported on this platform": "当前平台暂不支持一键自动更新",
 
         // Tray menu
-        "Translate selection": "翻译选中文本",
+        "Translate selection": "划词翻译",
         "Translate screenshot": "截图翻译",
         "Quit": "退出"
     })

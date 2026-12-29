@@ -4,8 +4,6 @@
 #include <QJsonObject>
 
 #include "providers/ProviderDefaults.h"
-#include "providers/ProviderEndpointBuilder.h"
-#include "providers/ProviderRequest.h"
 #include "providers/ThinkingPolicy.h"
 #include "vision/ImagePayloadBuilder.h"
 
@@ -133,15 +131,7 @@ void VisionTranslationService::translateImage(const QImage& image, const QString
 
 VisionTranslationService::PendingRequest VisionTranslationService::buildPendingRequest(const VisionRequest& request) const
 {
-    // Same automatic thinking suppression as the text path; translation is a
-    // deterministic task, so the prompt-level direct-answer hint is always on.
-    ThinkingPolicy thinkingPolicy = ThinkingPolicyBuilder::build(
-        request.provider, request.apiServer, request.model);
-    thinkingPolicy.directAnswerHint = true;
-
-    PendingRequest pending;
-    pending.networkRequest = ProviderRequest::json(
-        ProviderEndpointBuilder::buildChatCompletionUrl(request.apiServer, request.provider), request.provider, request.apiKey);
+    const auto policy = ThinkingPolicyBuilder::build(request.provider, request.apiServer, request.model);
 
     // Vision instruction lives in this module on purpose: image payloads
     // never go through PromptBuilder (text-only).
@@ -151,14 +141,7 @@ VisionTranslationService::PendingRequest VisionTranslationService::buildPendingR
         "do not describe the image, do not add explanations. "
         "If the image contains no readable text, reply with a single line: [no text recognized]")
         .arg(request.targetLanguage);
-    if (thinkingPolicy.noThinkTag) {
-        systemPrompt += QStringLiteral(" /no_think");
-    }
-    if (thinkingPolicy.directAnswerHint) {
-        systemPrompt += QStringLiteral(
-            " Respond directly with the final answer only. "
-            "Do not show any thinking, reasoning, chain-of-thought or analysis steps.");
-    }
+    systemPrompt += policy.promptSuffix();
 
     QJsonObject userText;
     userText.insert(QStringLiteral("type"), QStringLiteral("text"));
@@ -177,23 +160,8 @@ VisionTranslationService::PendingRequest VisionTranslationService::buildPendingR
     userMessage.insert(QStringLiteral("role"), QStringLiteral("user"));
     userMessage.insert(QStringLiteral("content"), QJsonArray{userText, imageContent});
 
-    const QJsonArray messages{systemMessage, userMessage};
-
-    pending.body.insert(QStringLiteral("model"), request.model);
-    pending.body.insert(QStringLiteral("stream"), true);
-    for (auto it = thinkingPolicy.bodyParams.constBegin(); it != thinkingPolicy.bodyParams.constEnd(); ++it) {
-        pending.body.insert(it.key(), it.value());
-    }
-    pending.body.insert(QStringLiteral("messages"), messages);
-
-    // Transparent-retry fallback for endpoints that reject the thinking
-    // fields: identical body minus those fields (equal when none were added).
-    pending.bodyWithoutThinking = pending.body;
-    for (auto it = thinkingPolicy.bodyParams.constBegin(); it != thinkingPolicy.bodyParams.constEnd(); ++it) {
-        pending.bodyWithoutThinking.remove(it.key());
-    }
-
-    return pending;
+    return chatRequest(request.provider, request.apiServer, request.apiKey, request.model,
+                       {systemMessage, userMessage}, policy.bodyParams);
 }
 
 void VisionTranslationService::setLastFailureVisionUnsupported(bool unsupported)
