@@ -214,9 +214,17 @@ private slots:
         QCOMPARE(compact.height(), Setting::kMinWindowHeight);
         const QPoint pos = area.bottomRight() - QPoint(compact.width(), compact.height());
         window->setPosition(pos);
+
+        // Settings opens as an independent window without morphing the translator.
+        auto *settingsWin = qobject_cast<QQuickWindow*>(ctx->objectForName("settingsWindow"));
+        QVERIFY(settingsWin);
+        QVERIFY(!settingsWin->isVisible());
         QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
-        QTRY_COMPARE(window->size(), expanded);
-        QVERIFY(area.contains(window->geometry()));
+        QTRY_VERIFY(settingsWin->isVisible());
+        QTRY_COMPARE(settingsWin->size(), expanded);
+        QCOMPARE(window->size(), compact);
+        QCOMPARE(window->position(), pos);
+
         emit manager->shortcutActivated("translate-selection");
         QTRY_COMPARE(window->size(), compact);
         auto *view = ctx->objectForName("appView");
@@ -230,21 +238,20 @@ private slots:
         QTRY_COMPARE(page.clipboard.copied, "ocr text");
         QVERIFY(page.history.entries().isEmpty());
 
-        // Settings resizes have their own preferences. Returning to the
-        // translator must not write animation frames into either preference.
-        QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
-        QTRY_COMPARE(window->size(), expanded);
-        QVERIFY(window->setProperty("manualResizeEdges", int(Qt::RightEdge | Qt::BottomEdge)));
-        window->resize(572, 505);
+        // Resizing the standalone Settings window persists its own preferences
+        // independently of the translator window.
+        settingsWin->resize(572, 505);
         QTRY_COMPARE(page.setting.settingsWindowWidth(), 572);
         QTRY_COMPARE(page.setting.settingsWindowHeight(), 505);
-        QVERIFY(window->setProperty("manualResizeEdges", 0));
-        QVERIFY(QMetaObject::invokeMethod(window, "openTranslator"));
-        QTRY_COMPARE(window->size(), compact);
+        QVERIFY(QMetaObject::invokeMethod(settingsWin, "closeSettings"));
+        QTRY_VERIFY(!settingsWin->isVisible());
+        QCOMPARE(window->size(), compact);
         QCOMPARE(Setting().settingsWindowHeight(), 505);
         QCOMPARE(Setting().windowHeight(), 0);
         QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
-        QTRY_COMPARE(window->size(), QSize(572, 505));
+        QTRY_VERIFY(settingsWin->isVisible());
+        QTRY_COMPARE(settingsWin->size(), QSize(572, 505));
+        QVERIFY(QMetaObject::invokeMethod(settingsWin, "closeSettings"));
     }
 
     void manualInputKeepsDraftAndEnterIsNotSubmit() {
@@ -504,11 +511,17 @@ private slots:
         QTRY_VERIFY(popup->property("opened").toBool());
         QTRY_VERIFY(page.text("Clear"));
         page.click(page.text("Clear"));
+        // Two-step confirmation prevents accidental one-click wipes.
+        QTRY_VERIFY(page.text("Confirm clear?"));
+        QVERIFY(page.text("sensitive source"));
+        page.click(page.text("Confirm clear?"));
         QTRY_VERIFY(page.text("Could not clear history. Check disk space and file permissions."));
         QVERIFY(page.text("sensitive source"));
         QVERIFY(QDir().rmdir(path));
         QVERIFY(QFile::rename(backup, path));
         page.click(page.text("Clear"));
+        QTRY_VERIFY(page.text("Confirm clear?"));
+        page.click(page.text("Confirm clear?"));
         QTRY_VERIFY(page.text("No history yet"));
         QVERIFY(TranslationHistory().entries().isEmpty());
     }
@@ -863,6 +876,19 @@ private slots:
                                           Q_RETURN_ARG(QVariant, target),
                                           Q_ARG(QVariant, QStringLiteral("こんにちは"))));
         QCOMPARE(target.toString(), QStringLiteral("English"));
+
+        // Mixed English technical text with an occasional Chinese word stays
+        // English -> Simplified Chinese instead of misclassifying as Chinese.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "targetLanguage",
+                                          Q_RETURN_ARG(QVariant, target),
+                                          Q_ARG(QVariant, QStringLiteral("Call the 函数 render() to update layout"))));
+        QCOMPARE(target.toString(), QStringLiteral("简体中文"));
+
+        // Predominantly Chinese text with an embedded English identifier -> English.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "targetLanguage",
+                                          Q_RETURN_ARG(QVariant, target),
+                                          Q_ARG(QVariant, QStringLiteral("调用 render 函数更新界面布局"))));
+        QCOMPARE(target.toString(), QStringLiteral("English"));
     }
 
     void clipboardImagePasteTriggersScreenshotTranslation() {
@@ -907,14 +933,56 @@ private slots:
         QTRY_VERIFY(withText(window->contentItem(), "Open Settings"));
         QTRY_VERIFY(withText(window->contentItem(), "Retry"));
 
-        // Open Settings, then press Escape: should return to translator, NOT hide the window.
+        // Open standalone Settings window, then press Escape inside it:
+        // closes only Settings without hiding the translator window.
         QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
-        auto* pageStack = ctx->objectForName("pageStack");
-        QVERIFY(pageStack);
-        QCOMPARE(pageStack->property("currentIndex").toInt(), 1);
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_COMPARE(pageStack->property("currentIndex").toInt(), 0);
+        auto* settingsWin = qobject_cast<QQuickWindow*>(ctx->objectForName("settingsWindow"));
+        QVERIFY(settingsWin);
+        QTRY_VERIFY(settingsWin->isVisible());
+        settingsWin->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(settingsWin));
+        QTest::keyClick(settingsWin, Qt::Key_Escape);
+        QTRY_VERIFY(!settingsWin->isVisible());
         QVERIFY(window->isVisible());
+    }
+
+    void screenshotAdvancedCollapseRestoresExactCardHeight() {
+        Page page;
+        page.setting.displayLanguage("en");
+        page.open("SettingView");
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "reload"));
+
+        auto* section = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("screenshotSection"));
+        QVERIFY(section);
+        const qreal collapsedHeight = section->height();
+        QVERIFY(collapsedHeight > 0);
+
+        section->setProperty("advancedExpanded", true);
+        QTRY_VERIFY(section->height() > collapsedHeight + 40);
+
+        section->setProperty("advancedExpanded", false);
+        QTRY_COMPARE(section->height(), collapsedHeight);
+    }
+
+    void autoVisionScreenshotUsesBilingualAutoPrompt() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("auto vision result");
+        Page page;
+        page.setting.applyProviderConfig("ollama");
+        page.setting.ollamaModel("test-vision");
+        page.setting.ollamaApiServer(url(server));
+        page.setting.screenshotTranslateMode("vision");
+        page.setting.targetLanguage("__auto__");
+        page.setting.displayLanguage("zh-CN");
+        page.open("AppView");
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("auto vision result"));
+        QCOMPARE(server.receivedBodies.size(), 1);
+        QVERIFY(server.receivedBodies.first().contains("predominantly Chinese"));
     }
 };
 

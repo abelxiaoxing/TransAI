@@ -38,6 +38,9 @@ int main(int argc, char *argv[])
 
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName("TransAI");
+    // Tray-resident app with an independent Settings window: closing Settings
+    // while the translator window is hidden must never exit the application.
+    app.setQuitOnLastWindowClosed(false);
 
     // Honour the OS proxy configuration (corporate / campus networks). Qt
     // defaults to no proxy at all otherwise. localhost queries resolve to

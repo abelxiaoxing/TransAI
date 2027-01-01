@@ -1,20 +1,18 @@
 import QtQuick
 import QtQuick.Window
 
-// One native window, two size policies. Only an explicit resize gesture may
-// write preferences; animation frames, screen clamping and content never do.
+// Translator window geometry policy. Only explicit user drags/resizes write
+// preferences; animation frames, screen clamping and content changes never do.
 Item {
     id: geometry
     visible: false
     required property Window host
     required property Item translator
-    required property bool inSettings
     required property bool resizing
     required property bool prompting
     property bool historyOpen: false
     property bool initialized: false
     property bool manualHeight: false
-    property rect savedTranslation: Qt.rect(0, 0, 0, 0)
     property rect target: Qt.rect(0, 0, 0, 0)
     property rect origin: Qt.rect(0, 0, 0, 0)
     property real progress: 0
@@ -28,6 +26,9 @@ Item {
         initialized = true
         resizeTo(setting.windowWidth || setting.defaultWindowWidth,
                  setting.windowHeight || fittedHeight(), false)
+        if (setting.hasWindowPosition && !setting.followCursor && windowDismiss.followCursorSupported) {
+            windowDismiss.restoreWindowPosition(host, setting.windowX, setting.windowY)
+        }
     }
 
     function fittedHeight() {
@@ -67,22 +68,8 @@ Item {
         onFinished: if (geometry.fitPending) geometry.fitSoon()
     }
 
-    function enterSettings() {
-        flush()
-        savedTranslation = motion.running ? target : Qt.rect(host.x, host.y, host.width, host.height)
-        const area = windowDismiss.availableGeometry(host)
-        resizeTo(setting.settingsWindowWidth || 620,
-                 setting.settingsWindowHeight || Math.min(760, Math.floor(area.height * 0.9)), true)
-    }
-
-    function leaveSettings() {
-        flush()
-        resizeTo(savedTranslation.width, savedTranslation.height, true, savedTranslation)
-        fitSoon()
-    }
-
     function fitSoon() {
-        if (!initialized || inSettings || prompting || historyOpen || resizing || manualHeight) return
+        if (!initialized || prompting || historyOpen || resizing || manualHeight) return
         fitPending = true
         if (!motion.running && !fitTimer.running) fitTimer.start()
     }
@@ -95,7 +82,7 @@ Item {
         id: fitTimer
         interval: 45
         onTriggered: {
-            if (inSettings || prompting || historyOpen || resizing || manualHeight || motion.running) return
+            if (prompting || historyOpen || resizing || manualHeight || motion.running) return
             fitPending = false
             const height = geometry.fittedHeight()
             const width = setting.windowWidth || (translator.screenshotTranslation ? 480 : setting.defaultWindowWidth)
@@ -118,7 +105,7 @@ Item {
         }
     }
     onHistoryOpenChanged: {
-        if (!initialized || inSettings || prompting) return
+        if (!initialized || prompting) return
         if (historyOpen) {
             const currentH = motion.running ? target.height : host.height
             const area = windowDismiss.availableGeometry(host)
@@ -144,12 +131,17 @@ Item {
         if (resizing) interrupt()
         else fitSoon()
     }
+    function savePosition() {
+        if (!initialized || !windowDismiss.followCursorSupported) return
+        if (setting.hasWindowPosition && setting.windowX === host.x && setting.windowY === host.y) return
+        setting.windowX = host.x
+        setting.windowY = host.y
+        setting.hasWindowPosition = true
+        save.restart()
+    }
     function saveManual(widthChanged) {
         if (!initialized || !resizing || prompting) return
-        if (inSettings) {
-            if (widthChanged) setting.settingsWindowWidth = host.width
-            else setting.settingsWindowHeight = host.height
-        } else if (widthChanged) {
+        if (widthChanged) {
             setting.windowWidth = host.width
         } else {
             manualHeight = true

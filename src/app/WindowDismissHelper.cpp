@@ -25,6 +25,66 @@ namespace {
 // Deactivations arriving within this window of a pointer leave are caused by
 // the mouse moving away (focus-follows-mouse), not by a click.
 constexpr qint64 kPointerLeaveGraceMs = 300;
+
+bool applyNativeGlassStyle(QWindow *window, bool *nativeBorderOut = nullptr)
+{
+    if (!window || !window->isVisible()) return false;
+    bool glass = false;
+#if defined(Q_OS_WIN)
+    if (QGuiApplication::platformName() != QLatin1String("windows")) {
+        return false;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) {
+        return false;
+    }
+    const auto setAttr = DwmSetWindowAttribute;
+
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    constexpr DWORD kDwmwaBorderColor = 34;
+    constexpr DWORD kDwmwcpRound = 2;
+
+    const BOOL darkMode = TRUE;
+    setAttr(hwnd, kDwmwaUseImmersiveDarkMode, &darkMode, sizeof(darkMode));
+
+    const DWORD cornerPref = kDwmwcpRound;
+    const HRESULT rounded = setAttr(hwnd, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
+
+    // Windows 11 22H2+: DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW.
+    // Older builds reject the attribute; keep the QML canvas opaque there.
+    constexpr DWORD acrylic = 3;
+    const MARGINS fullClient = {-1, -1, -1, -1};
+    glass = SUCCEEDED(setAttr(hwnd, 38, &acrylic, sizeof(acrylic)))
+        && SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd, &fullClient));
+    const COLORREF borderColor = RGB(0x48, 0x59, 0x70);
+    const HRESULT bordered = setAttr(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
+
+    if (nativeBorderOut) {
+        *nativeBorderOut = SUCCEEDED(rounded) && SUCCEEDED(bordered);
+    }
+#elif defined(Q_OS_MACOS)
+    if (QGuiApplication::platformName() == QLatin1String("cocoa")) glass = installMacBackdrop(window);
+#elif defined(Q_OS_LINUX)
+    // KWin advertises this effect as a root property. Do not make the
+    // surface translucent on an X server without a supporting compositor.
+    if (auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
+        Display *display = x11->display();
+        const Atom blur = XInternAtom(display, "_KDE_NET_WM_BLUR_BEHIND_REGION", True);
+        Atom type = None;
+        int format = 0;
+        unsigned long count = 0, after = 0;
+        unsigned char *data = nullptr;
+        if (blur != None && XGetWindowProperty(display, DefaultRootWindow(display), blur, 0, 0, False,
+                AnyPropertyType, &type, &format, &count, &after, &data) == Success && type != None) {
+            XChangeProperty(display, window->winId(), blur, XA_CARDINAL, 32, PropModeReplace, nullptr, 0);
+            glass = true;
+        }
+        if (data) XFree(data);
+    }
+#endif
+    return glass;
+}
 }
 
 WindowDismissHelper::WindowDismissHelper(QObject *parent)
@@ -271,66 +331,21 @@ void WindowDismissHelper::setWindowGeometry(QWindow *window, const QRect &geomet
 void WindowDismissHelper::applyFramelessWindowStyle(QWindow *window)
 {
     if (!window || !window->isVisible()) return;
-    bool glass = false;
-#if defined(Q_OS_WIN)
-    if (QGuiApplication::platformName() != QLatin1String("windows")) {
-        return;
-    }
-    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
-    if (!hwnd) {
-        return;
-    }
-    const auto setAttr = DwmSetWindowAttribute;
-
-    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
-    constexpr DWORD kDwmwaWindowCornerPreference = 33;
-    constexpr DWORD kDwmwaBorderColor = 34;
-    constexpr DWORD kDwmwcpRound = 2;
-
-    const BOOL darkMode = TRUE;
-    setAttr(hwnd, kDwmwaUseImmersiveDarkMode, &darkMode, sizeof(darkMode));
-
-    const DWORD cornerPref = kDwmwcpRound;
-    const HRESULT rounded = setAttr(hwnd, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
-
-    // Windows 11 22H2+: DWMWA_SYSTEMBACKDROP_TYPE / DWMSBT_TRANSIENTWINDOW.
-    // Older builds reject the attribute; keep the QML canvas opaque there.
-    constexpr DWORD acrylic = 3;
-    const MARGINS fullClient = {-1, -1, -1, -1};
-    glass = SUCCEEDED(setAttr(hwnd, 38, &acrylic, sizeof(acrylic)))
-        && SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd, &fullClient));
-    const COLORREF borderColor = RGB(0x48, 0x59, 0x70);
-    const HRESULT bordered = setAttr(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
-
-    const bool nativeBorder = SUCCEEDED(rounded) && SUCCEEDED(bordered);
+    bool nativeBorder = m_usesNativeBorder;
+    const bool glass = applyNativeGlassStyle(window, &nativeBorder);
     if (m_usesNativeBorder != nativeBorder) {
         m_usesNativeBorder = nativeBorder;
         emit usesNativeBorderChanged();
     }
-#elif defined(Q_OS_MACOS)
-    if (QGuiApplication::platformName() == QLatin1String("cocoa")) glass = installMacBackdrop(window);
-#elif defined(Q_OS_LINUX)
-    // KWin advertises this effect as a root property. Do not make the
-    // surface translucent on an X server without a supporting compositor.
-    if (auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
-        Display *display = x11->display();
-        const Atom blur = XInternAtom(display, "_KDE_NET_WM_BLUR_BEHIND_REGION", True);
-        Atom type = None;
-        int format = 0;
-        unsigned long count = 0, after = 0;
-        unsigned char *data = nullptr;
-        if (blur != None && XGetWindowProperty(display, DefaultRootWindow(display), blur, 0, 0, False,
-                AnyPropertyType, &type, &format, &count, &after, &data) == Success && type != None) {
-            XChangeProperty(display, window->winId(), blur, XA_CARDINAL, 32, PropModeReplace, nullptr, 0);
-            glass = true;
-        }
-        if (data) XFree(data);
-    }
-#endif
     if (m_nativeGlass != glass) {
         m_nativeGlass = glass;
         emit nativeGlassChanged();
     }
+}
+
+bool WindowDismissHelper::applyGlassWindowStyle(QWindow *window) const
+{
+    return applyNativeGlassStyle(window);
 }
 
 void WindowDismissHelper::applyAuxiliaryWindowStyle(QWindow *window) const
@@ -410,6 +425,38 @@ void WindowDismissHelper::ensureWindowVisible(QWindow *window) const
     if (pos != frame.topLeft()) {
         window->setFramePosition(pos);
     }
+}
+
+void WindowDismissHelper::restoreWindowPosition(QWindow *window, int x, int y) const
+{
+    if (!window || !followCursorSupported()) {
+        return;
+    }
+    const QSize size = window->size().isValid() && !window->size().isEmpty()
+        ? window->size()
+        : window->frameGeometry().size();
+    const QPoint center(x + size.width() / 2, y + size.height() / 2);
+    QScreen *screen = QGuiApplication::screenAt(center);
+    if (!screen) {
+        screen = QGuiApplication::screenAt(QPoint(x, y));
+    }
+    if (!screen) {
+        screen = window->screen() ? window->screen() : QGuiApplication::primaryScreen();
+    }
+    if (!screen) {
+        return;
+    }
+    if (window->screen() != screen) {
+        window->setScreen(screen);
+    }
+    const QRect area = screen->availableGeometry();
+    if (area.isEmpty()) {
+        window->setPosition(x, y);
+        return;
+    }
+    const int clampedX = qBound(area.x(), x, area.x() + qMax(0, area.width() - qMax(1, size.width())));
+    const int clampedY = qBound(area.y(), y, area.y() + qMax(0, area.height() - qMax(1, size.height())));
+    window->setPosition(clampedX, clampedY);
 }
 
 void WindowDismissHelper::trackWindow(QWindow *window)

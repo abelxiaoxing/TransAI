@@ -20,6 +20,7 @@ Item {
     property string selectedProvider: "openai"
     property alias selectedModel: modelSection.modelText
     property alias hotkeys: hotkeySection
+    readonly property bool modelPopupOpen: modelSection.popupOpen
     property bool nativeGlass: false
     property QtObject shortcutRegistrar: null
     property bool hotkeysSupported: true
@@ -140,6 +141,24 @@ Item {
         saveConfig()
     }
 
+    function focusSection(target) {
+        if (!target) {
+            flickable.contentY = 0
+            return
+        }
+        Qt.callLater(function() {
+            var item = null
+            if (target === "apiKey") item = providerSection
+            else if (target === "model") item = modelSection
+            else if (target === "screenshot") item = screenshotSection
+            if (!item) return
+            const maxY = Math.max(0, flickable.contentHeight - flickable.height)
+            flickable.contentY = Math.max(0, Math.min(maxY, item.y))
+            if (target === "apiKey") providerSection.focusApiKey()
+            else if (target === "model") modelSection.focusInput()
+        })
+    }
+
     function detectModels() {
         if (canDetect()) {
             modelSection.detect(providerSection.serverText.trim(), isOllamaProvider ? "" : setting.openaiApiKey, selectedProvider)
@@ -196,31 +215,12 @@ Item {
             onCanceled: root.dragCanceled()
         }
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.leftMargin: root.chromeInset
-            anchors.verticalCenter: parent.verticalCenter
-            width: 1
-            height: 14
-            color: ThemeColors.border
-        }
-
         Row {
             id: leftCluster
             anchors.left: parent.left
-            anchors.leftMargin: root.chromeInset + 6
+            anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-
-            ToolIconButton {
-                id: backButton
-                iconName: "back"
-                iconSize: 15
-                text: I18n.t("Back")
-                tooltipText: I18n.t("Back")
-                anchors.verticalCenter: parent.verticalCenter
-                onClicked: root.backClicked()
-            }
+            spacing: 8
 
             Text {
                 id: settingTitle

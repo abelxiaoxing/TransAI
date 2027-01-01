@@ -52,6 +52,7 @@ public:
     // window surface, or -1 when it has not left since the window was shown.
     Q_INVOKABLE bool shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const;
     Q_INVOKABLE void ensureWindowVisible(QWindow *window) const;
+    Q_INVOKABLE void restoreWindowPosition(QWindow *window, int x, int y) const;
     Q_INVOKABLE void positionNearCursor(QWindow *window) const;
     Q_INVOKABLE QPoint computeNearCursorPosition(const QPoint &cursorPos,
                                                  const QSize &windowSize,
@@ -64,6 +65,7 @@ public:
     Q_INVOKABLE void setWindowGeometry(QWindow *window, const QRect &geometry) const;
     // Apply the native backdrop on show and after flags change.
     Q_INVOKABLE void applyFramelessWindowStyle(QWindow *window);
+    Q_INVOKABLE bool applyGlassWindowStyle(QWindow *window) const;
     Q_INVOKABLE void applyAuxiliaryWindowStyle(QWindow *window) const;
 
     // --- Click-outside correlation for the evdev GlobalClickMonitor path ---

@@ -7,6 +7,8 @@ SystemTrayIcon {
     visible: true
     icon.source: Qt.platform.os === "macos" ? "qrc:///res/tray.png" : "qrc:///res/tray-color.png"
     signal command(string name)
+    signal toggleWindow()
+    signal openSettings()
     signal checkForUpdates()
     signal quitRequested()
 
@@ -34,6 +36,10 @@ SystemTrayIcon {
             onTriggered: tray.command("show")
         }
         MenuItem {
+            text: I18n.t("Settings")
+            onTriggered: tray.openSettings()
+        }
+        MenuItem {
             text: I18n.t("Check for Updates")
             onTriggered: tray.checkForUpdates()
         }
@@ -43,6 +49,6 @@ SystemTrayIcon {
         }
     }
     onActivated: reason => {
-        if (reason !== SystemTrayIcon.Context) tray.command("show")
+        if (reason !== SystemTrayIcon.Context) tray.toggleWindow()
     }
 }

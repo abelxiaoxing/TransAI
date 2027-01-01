@@ -7,6 +7,7 @@
         <file>qml/ThemeColors.qml</file>
         <file>qml/I18n.qml</file>
         <file>qml/SettingView.qml</file>
+        <file>qml/SettingsWindow.qml</file>
         <file>qml/settings/SectionCard.qml</file>
         <file>qml/settings/SettingsRow.qml</file>
         <file>qml/settings/StatusPill.qml</file>
