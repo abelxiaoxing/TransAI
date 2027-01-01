@@ -1,100 +1,254 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg1" x1="10%" y1="0%" x2="90%" y2="100%">
-      <stop offset="0%" stop-color="#222B42"/>
-      <stop offset="48%" stop-color="#141927"/>
-      <stop offset="100%" stop-color="#0B0F19"/>
+    <!-- Taut-sided Apple-style continuous squircle (40..984, 944x944) -->
+    <path id="squircle" d="
+      M 272 40
+      L 752 40
+      C 874 40 916 54 943 81
+      C 970 108 984 150 984 272
+      L 984 752
+      C 984 874 970 916 943 943
+      C 916 970 874 984 752 984
+      L 272 984
+      C 150 984 108 970 81 943
+      C 54 916 40 874 40 752
+      L 40 272
+      C 40 150 54 108 81 81
+      C 108 54 150 40 272 40 Z"/>
+
+    <!-- Inset inner bezel path for double-step glass rim -->
+    <path id="squircleInner" d="
+      M 278 52
+      L 746 52
+      C 864 52 906 65 932 92
+      C 959 118 972 160 972 278
+      L 972 746
+      C 972 864 959 906 932 932
+      C 906 959 864 972 746 972
+      L 278 972
+      C 160 972 118 959 92 932
+      C 65 906 52 864 52 746
+      L 52 278
+      C 52 160 65 118 92 92
+      C 118 65 160 52 278 52 Z"/>
+
+    <!-- Upper right-pointing violet-to-rose arrow -->
+    <path id="upperArrow" d="
+      M 384 314
+      L 668 314
+      Q 682 314 682 300
+      L 682 256
+      Q 682 238 696 250
+      L 803 356
+      Q 816 369 803 382
+      L 696 488
+      Q 682 500 682 482
+      L 682 438
+      Q 682 424 668 424
+      L 384 424
+      Q 368 424 368 408
+      L 368 330
+      Q 368 314 384 314 Z"/>
+
+    <!-- Lower left-pointing pearl-white T-arrow -->
+    <path id="lowerTArrow" d="
+      M 328 394
+      L 221 500
+      Q 208 513 221 526
+      L 328 632
+      Q 342 644 342 626
+      L 342 582
+      Q 342 568 356 568
+      L 432 568
+      Q 456 568 456 592
+      L 456 786
+      Q 456 804 474 804
+      L 550 804
+      Q 568 804 568 786
+      L 568 592
+      Q 568 568 592 568
+      L 640 568
+      Q 656 568 656 552
+      L 656 474
+      Q 656 458 640 458
+      L 356 458
+      Q 342 458 342 444
+      L 342 400
+      Q 342 382 328 394 Z"/>
+
+    <clipPath id="bgClip">
+      <use href="#squircle"/>
+    </clipPath>
+    <clipPath id="upperClip">
+      <use href="#upperArrow"/>
+    </clipPath>
+    <clipPath id="lowerClip">
+      <use href="#lowerTArrow"/>
+    </clipPath>
+
+    <!-- Velvet midnight plum background -->
+    <linearGradient id="bgGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#321E58"/>
+      <stop offset="38%" stop-color="#20113E"/>
+      <stop offset="76%" stop-color="#130A28"/>
+      <stop offset="100%" stop-color="#0B0619"/>
     </linearGradient>
-    <radialGradient id="amb1a" cx="24%" cy="20%" r="66%">
-      <stop offset="0%" stop-color="#5E9BFF" stop-opacity="0.40"/>
-      <stop offset="52%" stop-color="#6366F1" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#0B0F19" stop-opacity="0"/>
+
+    <!-- Ambient plum / orchid / lilac blooms -->
+    <radialGradient id="roseBloom" cx="60%" cy="37%" r="46%">
+      <stop offset="0%" stop-color="#EC4899" stop-opacity="0.34"/>
+      <stop offset="46%" stop-color="#9333EA" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#130A28" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="amb1b" cx="84%" cy="82%" r="54%">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#0B0F19" stop-opacity="0"/>
+    <radialGradient id="lilacBloom" cx="44%" cy="56%" r="44%">
+      <stop offset="0%" stop-color="#A78BFA" stop-opacity="0.24"/>
+      <stop offset="56%" stop-color="#5B21B6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#130A28" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="topSheen1" cx="50%" cy="0%" r="65%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11"/>
+    <radialGradient id="topSheen" cx="50%" cy="0%" r="65%">
+      <stop offset="0%" stop-color="#DDD6FE" stop-opacity="0.17"/>
+      <stop offset="55%" stop-color="#A78BFA" stop-opacity="0.04"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="rim1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#A5C9FF" stop-opacity="0.58"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#60A5FA" stop-opacity="0.34"/>
+
+    <!-- Clipped metallic-glass bezel gradients -->
+    <linearGradient id="outerBezelGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#A996CB" stop-opacity="0.72"/>
+      <stop offset="18%" stop-color="#766399" stop-opacity="0.54"/>
+      <stop offset="52%" stop-color="#483868" stop-opacity="0.52"/>
+      <stop offset="86%" stop-color="#615083" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#8775AA" stop-opacity="0.72"/>
     </linearGradient>
-    <linearGradient id="blueCard1" x1="6%" y1="4%" x2="94%" y2="96%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="46%" stop-color="#4F8BFF"/>
-      <stop offset="100%" stop-color="#7C5CFF"/>
+    <linearGradient id="innerRimGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#EFE9FF" stop-opacity="0.46"/>
+      <stop offset="25%" stop-color="#B9A7DD" stop-opacity="0.20"/>
+      <stop offset="75%" stop-color="#6E5D90" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#C9BCE6" stop-opacity="0.34"/>
     </linearGradient>
-    <linearGradient id="whiteCard1" x1="10%" y1="0%" x2="90%" y2="100%">
+    <linearGradient id="topSpecularRim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="24%" stop-color="#EDE9FE" stop-opacity="0.52"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.78"/>
+      <stop offset="76%" stop-color="#EDE9FE" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Upper arrow: luminous violet -> orchid -> rose coral -->
+    <linearGradient id="upperGrad" x1="0%" y1="45%" x2="100%" y2="55%">
+      <stop offset="0%" stop-color="#9A6AFF"/>
+      <stop offset="35%" stop-color="#D16AE8"/>
+      <stop offset="70%" stop-color="#F272B6"/>
+      <stop offset="100%" stop-color="#FF8CB4"/>
+    </linearGradient>
+    <linearGradient id="upperSheen" x1="18%" y1="0%" x2="82%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.44"/>
+      <stop offset="38%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="60%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#FCE7F3" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="upperTopGleam" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.70"/>
+      <stop offset="88%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="upperEdge" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFF1F8" stop-opacity="0.90"/>
+      <stop offset="48%" stop-color="#F5D0FE" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#E9D5FF" stop-opacity="0.62"/>
+    </linearGradient>
+
+    <!-- Lower T-arrow: pearl lavender-white frosted glass -->
+    <linearGradient id="lowerGrad" x1="12%" y1="0%" x2="72%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#DCE9FF"/>
+      <stop offset="38%" stop-color="#F6F1FF"/>
+      <stop offset="76%" stop-color="#E7DCFC"/>
+      <stop offset="100%" stop-color="#D7C5F8"/>
     </linearGradient>
-    <linearGradient id="aGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#6D28D9"/>
+    <linearGradient id="lowerTopGleam" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="25%" stop-color="#FFFFFF" stop-opacity="0.68"/>
+      <stop offset="75%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="sparkle1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="60%" stop-color="#BAE6FD"/>
-      <stop offset="100%" stop-color="#60A5FA"/>
+    <linearGradient id="lowerStemGleam" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-    <filter id="shadow1" x="-25%" y="-25%" width="150%" height="150%">
-      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#03060E" flood-opacity="0.62"/>
+    <linearGradient id="lowerEdge" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="55%" stop-color="#EFE8FF" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.55"/>
+    </linearGradient>
+
+    <!-- Soft ambient glows & depth shadows -->
+    <filter id="pinkGlow" x="-35%" y="-45%" width="170%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="24" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="1.15 0 0 0 0.08
+                0 0.55 0 0 0
+                0 0 1.05 0 0.05
+                0 0 0 0.64 0"/>
     </filter>
-    <filter id="glowSpark1" x="-70%" y="-70%" width="240%" height="240%">
-      <feGaussianBlur stdDeviation="16" result="blur"/>
-      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    <filter id="pearlGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="20" result="blur"/>
+      <feColorMatrix in="blur" type="matrix"
+        values="0.82 0 0 0 0.05
+                0 0.72 0 0 0.02
+                0 0 1.15 0 0.10
+                0 0 0 0.44 0"/>
     </filter>
-    <clipPath id="clip1">
-      <rect x="40" y="40" width="944" height="944" rx="220" ry="220"/>
-    </clipPath>
+    <filter id="shapeShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#070212" flood-opacity="0.56"/>
+    </filter>
+    <filter id="softGleam" x="-20%" y="-60%" width="140%" height="220%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
   </defs>
 
-  <rect x="40" y="40" width="944" height="944" rx="220" ry="220" fill="url(#bg1)"/>
-  <g clip-path="url(#clip1)">
-    <rect x="40" y="40" width="944" height="944" fill="url(#amb1a)"/>
-    <rect x="40" y="40" width="944" height="944" fill="url(#amb1b)"/>
-    <rect x="40" y="40" width="944" height="440" fill="url(#topSheen1)"/>
-  </g>
-  <rect x="43" y="43" width="938" height="938" rx="217" ry="217" fill="none" stroke="url(#rim1)" stroke-width="6"/>
+  <!-- 1. Velvet midnight plum squircle base -->
+  <use href="#squircle" fill="url(#bgGrad)"/>
 
-  <!-- Subtle bottom-left curved swap arrow -->
-  <g fill="none" stroke="#7CB3FF" stroke-opacity="0.62" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M 382 794 A 188 188 0 0 1 236 654"/>
-    <path d="M 276 672 L 234 648 L 216 692"/>
-  </g>
+  <!-- 2. Clipped atmospheric blooms, velvet dome sheen, and crisp glass bezel -->
+  <g clip-path="url(#bgClip)">
+    <rect x="40" y="40" width="944" height="944" fill="url(#roseBloom)"/>
+    <rect x="40" y="40" width="944" height="944" fill="url(#lilacBloom)"/>
+    <rect x="40" y="40" width="944" height="460" fill="url(#topSheen)"/>
 
-  <!-- Top-Left Back Card: Electric Blue -> Violet with completely visible crisp "文" -->
-  <g filter="url(#shadow1)">
-    <rect x="148" y="148" width="424" height="424" rx="106" fill="url(#blueCard1)"/>
-    <rect x="150" y="150" width="420" height="420" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="4"/>
-    <g transform="translate(212, 210) scale(1.36)">
-      
-  <g fill="none" stroke="#FFFFFF" stroke-width="23" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M 100 22 L 100 44"/>
-    <path d="M 32 62 L 168 62"/>
-    <path d="M 134 62 C 126 112 96 150 40 174"/>
-    <path d="M 66 62 C 74 112 104 150 160 174"/>
+    <!-- Clipped metallic-glass bevel (clean edge on both dark & light taskbars) -->
+    <use href="#squircle" fill="none" stroke="url(#outerBezelGrad)" stroke-width="24"/>
+    <use href="#squircleInner" fill="none" stroke="#100723" stroke-opacity="0.78" stroke-width="4"/>
+    <use href="#squircleInner" fill="none" stroke="url(#innerRimGrad)" stroke-width="2.5"/>
+    <path d="M 272 44 L 752 44" fill="none" stroke="url(#topSpecularRim)" stroke-width="5" stroke-linecap="round"/>
   </g>
 
+  <!-- 3. Ambient luminous halos behind symbols -->
+  <use href="#upperArrow" fill="#EC5AA8" filter="url(#pinkGlow)"/>
+  <use href="#lowerTArrow" fill="#C4B5FD" filter="url(#pearlGlow)"/>
+
+  <!-- 4. Upper violet -> rose glass arrow -->
+  <g filter="url(#shapeShadow)">
+    <use href="#upperArrow" fill="url(#upperGrad)"/>
+    <g clip-path="url(#upperClip)">
+      <!-- Diagonal crystal highlight reflection -->
+      <polygon points="350,240 650,240 520,495 350,495" fill="url(#upperSheen)"/>
+      <!-- Soft feathered top glass specular gleam -->
+      <rect x="372" y="315" width="316" height="10" rx="5" fill="url(#upperTopGleam)" filter="url(#softGleam)"/>
     </g>
+    <use href="#upperArrow" fill="none" stroke="url(#upperEdge)" stroke-width="5"/>
   </g>
 
-  <!-- Bottom-Right Front Card: Crystal White with deep indigo-blue "A" -->
-  <g filter="url(#shadow1)">
-    <rect x="452" y="452" width="424" height="424" rx="106" fill="url(#whiteCard1)"/>
-    <rect x="454" y="454" width="420" height="420" rx="104" fill="none" stroke="#FFFFFF" stroke-width="4"/>
-    <g transform="translate(524, 522) scale(1.40)">
-      <path d="M 90 28 C 94 20 106 20 110 28 L 167 164 C 170 171 165 178 157 178 L 143 178 C 138 178 134 175 132 170 L 120 140 L 80 140 L 68 170 C 66 175 62 178 57 178 L 43 178 C 35 178 30 171 33 164 Z M 89 116 L 111 116 L 100 72 Z" fill="url(#aGrad1)" fill-rule="evenodd"/>
+  <!-- 5. Lower pearl lavender-white T-arrow -->
+  <g filter="url(#shapeShadow)">
+    <use href="#lowerTArrow" fill="url(#lowerGrad)"/>
+    <g clip-path="url(#lowerClip)">
+      <!-- Soft top-edge glass sheen along horizontal bar -->
+      <rect x="330" y="459" width="326" height="12" rx="6" fill="url(#lowerTopGleam)" filter="url(#softGleam)"/>
+      <!-- Soft left-edge vertical sheen along T stem -->
+      <rect x="456" y="568" width="28" height="236" fill="url(#lowerStemGleam)"/>
     </g>
-  </g>
-
-  <!-- Luminous AI twin sparkles (top-right, generous breathing room) -->
-  <g filter="url(#glowSpark1)">
-    <path d="M 754 166 C 760.888 230.78 771.22 241.112 836 248 C 771.22 254.888 760.888 265.22 754 330 C 747.112 265.22 736.78 254.888 672 248 C 736.78 241.112 747.112 230.78 754 166 Z" fill="url(#sparkle1)"/>
-    <path d="M 838 310 C 840.856 336.86 845.14 341.144 872 344 C 845.14 346.856 840.856 351.14 838 378 C 835.144 351.14 830.86 346.856 804 344 C 830.86 341.144 835.144 336.86 838 310 Z" fill="#E0F2FE" fill-opacity="0.95"/>
+    <use href="#lowerTArrow" fill="none" stroke="url(#lowerEdge)" stroke-width="5"/>
   </g>
 </svg>
