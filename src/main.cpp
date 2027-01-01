@@ -156,6 +156,10 @@ int main(int argc, char *argv[])
     // 无窗口的僵尸实例，吞掉之后所有 TransAI 命令（表现为“启动无反应”）。
     // Qt 6.4+ 下根组件编译失败走 objectCreationFailed；objectCreated(nullptr)
     // 保留以覆盖实例化失败路径。
+    QObject::connect(&engine, &QQmlEngine::quit,
+                     &app, []() {
+        QCoreApplication::exit(0);
+    }, Qt::QueuedConnection);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [url](const QUrl &objUrl) {
         if (url == objUrl) {

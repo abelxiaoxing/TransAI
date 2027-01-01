@@ -39,6 +39,8 @@ Window {
     property bool pendingUpdatePrompt: false
     property bool positionAtCursorOnShow: false
     property string captureCommand: ""
+    property bool trayVisible: true
+    property bool quitting: false
     readonly property bool hasUpdateService: typeof updateService !== "undefined" && updateService !== null
     readonly property bool updateBlocksAutoHide: updateOverlay.shown || (hasUpdateService && updateService.downloadingOrInstalling)
 
@@ -85,18 +87,22 @@ Window {
         // Standalone SettingsWindow stays independent of the translator window.
     }
 
-    function quitApplication(stopCommandServer) {
+    function quitApplication() {
+        quitting = true
         if (!setting.followCursor && mainWindow.visible) {
             sizing.savePosition()
         }
         sizing.flush()
         settingsWindow.allowClose = true
         settingsWindow.flushPendingSave()
+        closeRegionOverlays()
+        trayVisible = false
+        mainWindow.hide()
         settingsWindow.hide()
-        if (stopCommandServer) {
-            appCommandServer.stop()
-        }
-        Qt.quit()
+        appCommandServer.stop()
+        Qt.callLater(function() {
+            Qt.quit()
+        })
     }
 
     function showMainWindow() {
@@ -386,7 +392,7 @@ Window {
             }
         }
         function onReadyToRestartForUpdate() {
-            mainWindow.quitApplication(true)
+            mainWindow.quitApplication()
         }
     }
 
@@ -521,6 +527,7 @@ Window {
     }
 
     onActiveChanged: {
+        if (quitting) return
         if (active) {
             closeWindowAnimation.stop()
             mainWindow.opacity = 1
@@ -625,6 +632,7 @@ Window {
         Loader {
             active: !["offscreen", "minimal", "dummy"].includes(Qt.platform.pluginName)
             sourceComponent: AppTray {
+                visible: mainWindow.trayVisible
                 hotkeysSupported: shortcutManager.hotkeysSupported
                 onCommand: name => mainWindow.handleApplicationCommand(name)
                 onToggleWindow: {
@@ -641,7 +649,7 @@ Window {
                     mainWindow.openSettingsAt("")
                     if (mainWindow.hasUpdateService) updateService.checkForUpdates(false)
                 }
-                onQuitRequested: mainWindow.quitApplication(false)
+                onQuitRequested: mainWindow.quitApplication()
             }
         }
 

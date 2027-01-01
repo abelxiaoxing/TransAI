@@ -977,12 +977,47 @@ private slots:
         }
 
         // Trigger the self-update restart signal: it must release the single-instance
-        // server, allow SettingsWindow to accept QCloseEvent (so Qt.quit() is not
-        // vetoed by tryCloseAllWindows()), and emit QQmlEngine::quit().
+        // server, hide the tray icon, allow SettingsWindow to accept QCloseEvent
+        // (so Qt.quit() is not vetoed by tryCloseAllWindows()), and emit QQmlEngine::quit().
         QSignalSpy quitSpy(page.view.engine(), &QQmlEngine::quit);
         emit page.updateService.readyToRestartForUpdate();
-        QCOMPARE(quitSpy.count(), 1);
+        QTRY_COMPARE(quitSpy.count(), 1);
         QVERIFY(page.clipboard.commandServerStopped);
+        QCOMPARE(window->property("trayVisible").toBool(), false);
+        {
+            QCloseEvent quitClose;
+            QCoreApplication::sendEvent(settingsWin, &quitClose);
+            QVERIFY(quitClose.isAccepted());
+        }
+    }
+
+    void trayQuitExitsCleanlyEvenAfterOpeningSettingsWindow() {
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* ctx = qmlContext(window);
+        auto* settingsWin = qobject_cast<QQuickWindow*>(ctx->objectForName("settingsWindow"));
+        QVERIFY(settingsWin);
+
+        QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
+        QTRY_VERIFY(settingsWin->isVisible());
+
+        // Simulate clicking Quit in the system tray while Settings is open.
+        QSignalSpy quitSpy(page.view.engine(), &QQmlEngine::quit);
+        QVERIFY(QMetaObject::invokeMethod(window, "quitApplication"));
+        QTRY_COMPARE(quitSpy.count(), 1);
+        QVERIFY(page.clipboard.commandServerStopped);
+        QCOMPARE(window->property("trayVisible").toBool(), false);
+        QTRY_VERIFY(!settingsWin->isVisible());
+        QTRY_VERIFY(!window->isVisible());
         {
             QCloseEvent quitClose;
             QCoreApplication::sendEvent(settingsWin, &quitClose);
