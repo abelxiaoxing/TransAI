@@ -10,7 +10,8 @@ Item {
     property string label: ""
     default property alias contentData: contentArea.data
     width: parent ? parent.width : 0
-    height: Math.max(rowLabel.implicitHeight, contentArea.childrenRect.height)
+    implicitHeight: Math.max(rowLabel.implicitHeight, contentArea.childrenRect.height)
+    height: implicitHeight
 
     Text {
         id: rowLabel

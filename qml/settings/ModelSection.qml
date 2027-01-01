@@ -16,9 +16,11 @@ SectionCard {
 
     property alias modelText: modelInput.text
     readonly property var detector: modelDetector
+    readonly property bool popupOpen: modelPopup.opened
     property bool detectAllowed: false
 
     property string modelFilter: ""
+    property int highlightedIndex: -1
     property real modelPopupClosedAt: 0
     property bool openPopupAfterDetect: false
 
@@ -47,7 +49,25 @@ SectionCard {
 
     function openModelPopup() {
         modelFilter = ""
+        highlightedIndex = filteredModels.indexOf(modelInput.text.trim())
+        if (highlightedIndex < 0 && filteredModels.length > 0) highlightedIndex = 0
         modelPopup.open()
+    }
+
+    function moveHighlight(delta) {
+        const count = filteredModels.length
+        if (count === 0) {
+            highlightedIndex = -1
+            return
+        }
+        if (highlightedIndex < 0) highlightedIndex = delta > 0 ? 0 : count - 1
+        else highlightedIndex = (highlightedIndex + delta + count) % count
+        modelList.positionViewAtIndex(highlightedIndex, ListView.Contain)
+    }
+
+    function focusInput() {
+        modelInput.forceActiveFocus()
+        modelInput.selectAll()
     }
 
     function closePopup() {
@@ -104,14 +124,29 @@ SectionCard {
                         section.edited()
                         if (modelPopup.opened && activeFocus) {
                             section.modelFilter = text
+                            section.highlightedIndex = section.filteredModels.length > 0 ? 0 : -1
                         }
                     }
 
                     Keys.onPressed: (event) => {
-                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                        if (event.key === Qt.Key_Down) {
+                            if (!modelPopup.opened && modelDetector.availableModels.length > 0) {
+                                section.openModelPopup()
+                            } else if (modelPopup.opened) {
+                                section.moveHighlight(1)
+                            }
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Up && modelPopup.opened) {
+                            section.moveHighlight(-1)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape && modelPopup.opened) {
+                            modelPopup.close()
+                            event.accepted = true
+                        } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                             && modelPopup.opened && section.filteredModels.length > 0) {
-                            const exact = section.filteredModels.indexOf(text.trim())
-                            modelInput.text = exact >= 0 ? section.filteredModels[exact] : section.filteredModels[0]
+                            const pickIdx = (section.highlightedIndex >= 0 && section.highlightedIndex < section.filteredModels.length)
+                                ? section.highlightedIndex : 0
+                            modelInput.text = section.filteredModels[pickIdx]
                             modelPopup.close()
                             section.saveRequested()
                             event.accepted = true
@@ -230,10 +265,13 @@ SectionCard {
                             ScrollIndicator.vertical: ScrollIndicator {}
 
                             delegate: ItemDelegate {
+                                required property int index
+                                required property string modelData
                                 width: modelList.width
                                 height: 30
                                 hoverEnabled: true
                                 focusPolicy: Qt.NoFocus
+                                onHoveredChanged: if (hovered) section.highlightedIndex = index
 
                                 contentItem: Row {
                                     spacing: 8
@@ -261,7 +299,7 @@ SectionCard {
                                 }
 
                                 background: Rectangle {
-                                    color: hovered ? ThemeColors.rowHighlightColor : "transparent"
+                                    color: hovered || section.highlightedIndex === index ? ThemeColors.rowHighlightColor : "transparent"
                                     radius: 6
                                 }
 
@@ -288,6 +326,22 @@ SectionCard {
                         radius: 10
                         border.width: 1
                         border.color: ThemeColors.popupBorder
+
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: parent.radius
+                            anchors.rightMargin: parent.radius
+                            height: 1
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "transparent" }
+                                GradientStop { position: 0.18; color: ThemeColors.glassGlint }
+                                GradientStop { position: 0.72; color: ThemeColors.hairline }
+                                GradientStop { position: 1; color: "transparent" }
+                            }
+                        }
                     }
                 }
             }

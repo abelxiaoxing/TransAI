@@ -14,7 +14,8 @@ GlassSurface {
     readonly property real fieldColumnX: I18n.isChinese ? 88 : 114
 
     width: parent ? parent.width : 0
-    height: cardColumn.height + 24
+    implicitHeight: cardColumn.implicitHeight + 24
+    height: implicitHeight
 
     default property alias contentData: bodyColumn.data
     property string title: ""
@@ -56,7 +57,6 @@ GlassSurface {
             id: bodyColumn
             width: parent.width
             spacing: 9
-            height: childrenRect.height
         }
     }
 }

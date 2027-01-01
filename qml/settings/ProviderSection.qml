@@ -19,18 +19,19 @@ SectionCard {
     property bool ollama: false
     property string defaultServerText: ""
 
-    readonly property var serverPresets: [
-        { name: "OpenAI", url: "https://api.openai.com" },
-        { name: "DeepSeek", url: "https://api.deepseek.com" },
-        { name: "OpenRouter", url: "https://openrouter.ai/api" },
-        { name: "SiliconFlow", url: "https://api.siliconflow.cn" },
-        { name: "DashScope", url: "https://dashscope.aliyuncs.com/compatible-mode" },
-        { name: "Zhipu", url: "https://open.bigmodel.cn/api/paas/v4" }
-    ]
-
     signal providerActivated(int index)
     signal serverEdited()
     signal keyEdited()
+
+    function focusApiKey() {
+        if (!section.ollama && keyInput.enabled) {
+            keyInput.forceActiveFocus()
+            keyInput.selectAll()
+        } else {
+            serverInput.forceActiveFocus()
+            serverInput.selectAll()
+        }
+    }
 
     SettingsRow {
         label: I18n.t("PROVIDER")
@@ -40,57 +41,6 @@ SectionCard {
             width: parent.width
             model: [I18n.t("OpenAI / Compatible API"), I18n.t("Ollama (Local)")]
             onActivated: function(index) { section.providerActivated(index) }
-        }
-    }
-
-    SettingsRow {
-        label: I18n.t("PRESETS")
-        visible: !section.ollama
-
-        Flow {
-            width: parent.width
-            spacing: 6
-
-            Repeater {
-                model: section.serverPresets
-                delegate: Rectangle {
-                    required property var modelData
-                    readonly property bool active: section.serverText.trim().replace(/\/+$/, "").toLowerCase()
-                                                   === modelData.url.toLowerCase()
-                    height: 24
-                    width: presetLabel.implicitWidth + 16
-                    radius: 6
-                    color: active ? ThemeColors.accentSoft
-                         : (presetArea.containsMouse ? ThemeColors.surfaceHover : ThemeColors.chipBg)
-                    border.width: 1
-                    border.color: active ? ThemeColors.accentBorder
-                                : (presetArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder)
-                    Behavior on color { ColorAnimation { duration: 110 } }
-                    Accessible.role: Accessible.Button
-                    Accessible.name: modelData.name
-                    Accessible.onPressAction: presetArea.clicked(null)
-
-                    Text {
-                        id: presetLabel
-                        anchors.centerIn: parent
-                        text: modelData.name
-                        color: active ? ThemeColors.accentHover : ThemeColors.secondaryForeground
-                        font.pixelSize: 11
-                        font.weight: active ? Font.DemiBold : Font.Medium
-                    }
-
-                    MouseArea {
-                        id: presetArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            section.serverText = modelData.url
-                            section.serverEdited()
-                        }
-                    }
-                }
-            }
         }
     }
 

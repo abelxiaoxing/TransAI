@@ -19,6 +19,17 @@ SectionCard {
     readonly property bool isCustomized: setting.shortCut !== setting.defaultShortCut
         || setting.screenshotShortCut !== setting.defaultScreenshotShortCut
         || setting.extractTextShortCut !== setting.defaultExtractTextShortCut
+    property bool recording: false
+
+    function updateRecordingState() {
+        for (let i = 0; i < rows.count; ++i) {
+            if (rows.itemAt(i) && rows.itemAt(i).recorder.activeFocus) {
+                recording = true
+                return
+            }
+        }
+        recording = false
+    }
 
     function restoreDefaults() {
         releaseFocus()
@@ -87,6 +98,7 @@ SectionCard {
                     width: parent.width
                     actionId: row.modelData.command
                     registrar: section.shortcutRegistrar
+                    onActiveFocusChanged: section.updateRecordingState()
                     onEdited: {
                         setting[row.modelData.key] = shortcut
                         section.edited()
