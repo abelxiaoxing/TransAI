@@ -236,6 +236,25 @@ Canvas {
                 ctx.lineTo(19.5, 19.5)
                 ctx.stroke()
             }
+        } else if (name === "screenshot") {
+            // Four viewfinder corners + inner frame (clean region-capture glyph).
+            ctx.beginPath()
+            // Top-left
+            ctx.moveTo(4.2, 8.5); ctx.lineTo(4.2, 5.8)
+            ctx.quadraticCurveTo(4.2, 4.2, 5.8, 4.2); ctx.lineTo(8.5, 4.2)
+            // Top-right
+            ctx.moveTo(15.5, 4.2); ctx.lineTo(18.2, 4.2)
+            ctx.quadraticCurveTo(19.8, 4.2, 19.8, 5.8); ctx.lineTo(19.8, 8.5)
+            // Bottom-right
+            ctx.moveTo(19.8, 15.5); ctx.lineTo(19.8, 18.2)
+            ctx.quadraticCurveTo(19.8, 19.8, 18.2, 19.8); ctx.lineTo(15.5, 19.8)
+            // Bottom-left
+            ctx.moveTo(8.5, 19.8); ctx.lineTo(5.8, 19.8)
+            ctx.quadraticCurveTo(4.2, 19.8, 4.2, 18.2); ctx.lineTo(4.2, 15.5)
+            ctx.stroke()
+
+            roundedRectPath(ctx, 8.0, 8.0, 8.0, 8.0, 1.5)
+            ctx.stroke()
         } else if (name === "image") {
             roundedRectPath(ctx, 4.0, 5.0, 16.0, 14.0, 2.5)
             ctx.stroke()

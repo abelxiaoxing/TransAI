@@ -25,9 +25,24 @@ Item {
     readonly property bool previewWindowHovered: screenshotPreviewWindow.hovered
     readonly property bool previewWindowActive: screenshotPreviewWindow.active
     readonly property bool historyOpen: historyPopup.opened
+    readonly property bool isConfigError: {
+        if (!failed) return false
+        const e = session.rawError.toLowerCase()
+        return e.indexOf("apikey") !== -1 || e.indexOf("api key") !== -1
+               || e.indexOf("select a model") !== -1 || e.indexOf("request rejected") !== -1
+               || e.indexOf("vision-capable model") !== -1 || e.indexOf("401") !== -1
+               || e.indexOf("403") !== -1 || e.indexOf("unauthorized") !== -1
+    }
     readonly property bool sourceOnly: !failed && !incomplete && !session.output && !hasPreview
                                        && session.phase !== TranslationSession.Translating
     readonly property bool canCollapseInput: !sourceOnly && !hasPreview && inputArea.lineCount > 2
+    readonly property bool canClearInput: !hasPreview && !session.busy && inputText.length > 0 && !inputCollapsed
+    readonly property bool canRetranslate: !sourceOnly && !hasPreview && inputText.trim().length > 0
+                                           && inputText === submittedSource
+                                           && (session.phase === TranslationSession.Cached
+                                               || session.phase === TranslationSession.Ready
+                                               || session.phase === TranslationSession.Incomplete
+                                               || session.phase === TranslationSession.Failed)
     readonly property string copyText: failed ? "" : (extracting && !statusBusy ? inputText : session.output)
     readonly property string statusText: {
         switch (session.phase) {
@@ -43,6 +58,7 @@ Item {
     }
 
     signal settingClicked()
+    signal screenshotRequested()
     signal sessionStarted()
     signal cancelPendingSelection()
     signal dragStarted(real globalX, real globalY)
@@ -89,10 +105,25 @@ Item {
         session.translate(text, targetLanguage(text))
     }
 
+    function normalizeTargetLanguage(lang) {
+        switch (lang) {
+        case "Japanese": return "日本語"
+        case "German": return "Deutsch"
+        case "Korean": return "한국어"
+        case "français": return "Français"
+        default: return lang
+        }
+    }
+
     function targetLanguage(text) {
         if (langSelector.currentIndex !== 0) return langSelector.currentText
         if (!text) return I18n.isChinese ? "简体中文" : "English"
-        return /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/.test(text) ? "English" : "简体中文"
+        // Japanese Kana or Korean Hangul: translate into the UI's primary language
+        // (Chinese UI -> 简体中文, English UI -> English).
+        if (/[\u3040-\u30ff\uac00-\ud7af]/.test(text)) {
+            return I18n.isChinese ? "简体中文" : "English"
+        }
+        return /[\u3400-\u9fff\uf900-\ufaff]/.test(text) ? "English" : "简体中文"
     }
 
     function closeScreenshotPreview() {
@@ -166,6 +197,14 @@ Item {
             dismissed = true
         }
         return dismissed
+    }
+
+    function clearInput() {
+        session.reset(TranslationSession.Text)
+        setSource("")
+        permissionHint = ""
+        session.started()
+        inputArea.textedit.forceActiveFocus()
     }
 
     function startTrans() {
@@ -258,6 +297,11 @@ Item {
         onActivated: root.startTrans()
     }
     Shortcut {
+        sequences: ["Ctrl+L", "Meta+L"]
+        enabled: root.visible && !session.busy && !root.hasPreview && (root.inputText.length > 0 || !root.sourceOnly)
+        onActivated: root.clearInput()
+    }
+    Shortcut {
         sequences: ["Ctrl+H", "Meta+H"]
         enabled: root.visible
         onActivated: {
@@ -316,11 +360,15 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: root.chromeInset + 4
             anchors.verticalCenter: parent.verticalCenter
-            model: [I18n.t("Auto"), "简体中文", "繁体中文", "English", "Japanese", "German", "Korean", "Español", "français"]
-            Component.onCompleted: currentIndex = Math.max(0, model.indexOf(setting.targetLanguage))
+            model: [I18n.t("Auto"), "简体中文", "繁体中文", "English", "日本語", "Deutsch", "한국어", "Español", "Français"]
+            Component.onCompleted: currentIndex = Math.max(0, model.indexOf(root.normalizeTargetLanguage(setting.targetLanguage)))
             onActivated: {
                 setting.targetLanguage = currentIndex === 0 ? "__auto__" : currentText
                 setting.updateConfig()
+                if ((!root.sourceOnly || root.hasPreview) && !root.extracting
+                    && (root.hasPreview || root.inputText.trim().length > 0)) {
+                    root.startTrans()
+                }
             }
         }
 
@@ -330,6 +378,16 @@ Item {
             anchors.rightMargin: root.chromeInset
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
+            ToolIconButton {
+                id: screenshotButton
+                visible: !root.hasPreview || root.width >= 400
+                iconName: "screenshot"
+                text: I18n.t("Screenshot translate")
+                tooltipText: setting.screenshotShortCut.length > 0
+                    ? I18n.t("Screenshot translate (%1)", setting.screenshotShortCut)
+                    : I18n.t("Screenshot translate")
+                onClicked: root.screenshotRequested()
+            }
             ToolIconButton {
                 id: historyButton
                 iconName: "history"
@@ -378,7 +436,7 @@ Item {
             readOnly: session.phase === TranslationSession.Recognizing
             horizontalPadding: 12
             verticalPadding: 10
-            rightExtraPadding: root.canCollapseInput ? 58 : 32
+            rightExtraPadding: 34 + (root.canCollapseInput ? 28 : 0) + (root.canClearInput ? 28 : 0)
             fontPixelSize: root.sourceOnly ? 15 : 13
             textColor: root.sourceOnly ? ThemeColors.foreground : ThemeColors.secondaryForeground
             placeholderText: session.phase === TranslationSession.Recognizing ? I18n.t("Recognizing text...")
@@ -563,15 +621,28 @@ Item {
             onClicked: root.inputCollapsed = !root.inputCollapsed
         }
         ToolIconButton {
+            id: clearInputBtn
+            visible: root.canClearInput
+            width: 26; height: 26
+            iconSize: 11
+            iconName: "close"
+            text: I18n.t("Clear input")
+            tooltipText: I18n.t("Clear input")
+            onClicked: root.clearInput()
+        }
+        ToolIconButton {
             id: transBtn
             visible: !session.busy
             enabled: root.hasPreview || root.inputText.trim().length > 0
             width: 26; height: 26
-            iconName: "send"
+            iconName: root.canRetranslate ? "refresh" : "send"
+            iconSize: root.canRetranslate ? 14 : 15
             iconColor: ThemeColors.accent
             hoverColor: ThemeColors.accentHover
             hoverBg: ThemeColors.accentSoft
-            text: Qt.platform.os === "macos" ? I18n.t("Translate ⌘Enter") : I18n.t("Translate (Ctrl+Enter)")
+            text: root.canRetranslate
+                  ? (Qt.platform.os === "macos" ? I18n.t("Retranslate ⌘Enter") : I18n.t("Retranslate (Ctrl+Enter)"))
+                  : (Qt.platform.os === "macos" ? I18n.t("Translate ⌘Enter") : I18n.t("Translate (Ctrl+Enter)"))
             onClicked: root.startTrans()
         }
         ToolIconButton {
@@ -693,6 +764,35 @@ Item {
             }
         }
 
+        // Subtle three-dot waiting indicator before the first streamed token arrives.
+        Row {
+            id: waitingDots
+            visible: session.phase === TranslationSession.Translating && session.output.length === 0
+            anchors.left: parent.left
+            anchors.leftMargin: 18
+            anchors.top: parent.top
+            anchors.topMargin: 18
+            spacing: 6
+
+            Repeater {
+                model: 3
+                delegate: Rectangle {
+                    required property int index
+                    width: 5; height: 5; radius: 2.5
+                    color: ThemeColors.accent
+                    opacity: 0.25
+                    SequentialAnimation on opacity {
+                        running: waitingDots.visible
+                        loops: Animation.Infinite
+                        PauseAnimation { duration: index * 150 }
+                        NumberAnimation { to: 0.95; duration: 360; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: 0.25; duration: 360; easing.type: Easing.InOutSine }
+                        PauseAnimation { duration: (2 - index) * 150 }
+                    }
+                }
+            }
+        }
+
         GTextEdit {
             id: result
             onCopyWithoutSelection: root.copyAll()
@@ -724,12 +824,19 @@ Item {
                      || (root.extracting && session.phase === TranslationSession.Ready)
             width: 6; height: 6; radius: 3
             color: session.busy ? ThemeColors.accent : ThemeColors.success
+            SequentialAnimation on opacity {
+                running: session.busy
+                loops: Animation.Infinite
+                onRunningChanged: if (!running) dot.opacity = 1.0
+                NumberAnimation { to: 0.28; duration: 650; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutSine }
+            }
         }
         Text {
             id: statusLabel
             anchors.left: parent.left
             anchors.leftMargin: dot.visible ? 30 : 17
-            anchors.right: copyButton.left
+            anchors.right: footerActions.left
             anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
             text: root.statusText
@@ -738,46 +845,131 @@ Item {
             wrapMode: root.permissionHint ? Text.Wrap : Text.NoWrap
             elide: Text.ElideRight
         }
-        Rectangle {
-            id: copyButton
-            visible: root.copyText.length > 0
+        Row {
+            id: footerActions
             anchors.right: parent.right
             anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            height: 25
-            width: copyRow.implicitWidth + 18
-            radius: 12
-            color: copyFeedback.running ? Qt.alpha(ThemeColors.success, 0.14)
-                                        : copyArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg
-            Behavior on color { ColorAnimation { duration: 100 } }
-            Accessible.role: Accessible.Button
-            Accessible.name: I18n.t("Copy result")
-            Accessible.onPressAction: root.copyAll()
-            Row {
-                id: copyRow
-                anchors.centerIn: parent
-                spacing: 5
-                VectorIcon {
-                    width: 13; height: 13
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: copyFeedback.running ? "check" : "copy"
-                    color: copyLabel.color
+            spacing: 6
+
+            Rectangle {
+                id: openSettingsButton
+                visible: root.failed && root.isConfigError && !session.busy
+                height: 25
+                width: openSettingsRow.implicitWidth + 16
+                radius: 12
+                color: openSettingsArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg
+                border.width: 1
+                border.color: openSettingsArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder
+                Behavior on color { ColorAnimation { duration: 100 } }
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Open Settings")
+                Accessible.onPressAction: root.settingClicked()
+
+                Row {
+                    id: openSettingsRow
+                    anchors.centerIn: parent
+                    spacing: 5
+                    VectorIcon {
+                        width: 12; height: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "settings"
+                        color: ThemeColors.secondaryForeground
+                    }
+                    Text {
+                        text: I18n.t("Open Settings")
+                        color: ThemeColors.secondaryForeground
+                        font.pixelSize: 12
+                    }
                 }
-                Text {
-                    id: copyLabel
-                    text: copyFeedback.running ? I18n.t("Copied") : I18n.t("Copy")
-                    color: copyFeedback.running ? ThemeColors.success : ThemeColors.secondaryForeground
-                    font.pixelSize: 12
+                MouseArea {
+                    id: openSettingsArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.settingClicked()
                 }
             }
-            MouseArea {
-                id: copyArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.copyAll()
+
+            Rectangle {
+                id: retryButton
+                visible: (root.failed || root.incomplete) && !session.busy
+                         && (root.hasPreview || root.inputText.trim().length > 0)
+                height: 25
+                width: retryRow.implicitWidth + 16
+                radius: 12
+                color: retryArea.containsMouse ? Qt.alpha(ThemeColors.accent, 0.22) : ThemeColors.accentSoft
+                border.width: 1
+                border.color: ThemeColors.accentBorder
+                Behavior on color { ColorAnimation { duration: 100 } }
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Retry")
+                Accessible.onPressAction: root.startTrans()
+
+                Row {
+                    id: retryRow
+                    anchors.centerIn: parent
+                    spacing: 5
+                    VectorIcon {
+                        width: 12; height: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "refresh"
+                        color: ThemeColors.accentHover
+                    }
+                    Text {
+                        text: I18n.t("Retry")
+                        color: ThemeColors.accentHover
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                }
+                MouseArea {
+                    id: retryArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.startTrans()
+                }
             }
-            Timer { id: copyFeedback; interval: 1500 }
+
+            Rectangle {
+                id: copyButton
+                visible: root.copyText.length > 0
+                height: 25
+                width: copyRow.implicitWidth + 18
+                radius: 12
+                color: copyFeedback.running ? Qt.alpha(ThemeColors.success, 0.14)
+                                            : copyArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg
+                Behavior on color { ColorAnimation { duration: 100 } }
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Copy result")
+                Accessible.onPressAction: root.copyAll()
+                Row {
+                    id: copyRow
+                    anchors.centerIn: parent
+                    spacing: 5
+                    VectorIcon {
+                        width: 13; height: 13
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: copyFeedback.running ? "check" : "copy"
+                        color: copyLabel.color
+                    }
+                    Text {
+                        id: copyLabel
+                        text: copyFeedback.running ? I18n.t("Copied") : I18n.t("Copy")
+                        color: copyFeedback.running ? ThemeColors.success : ThemeColors.secondaryForeground
+                        font.pixelSize: 12
+                    }
+                }
+                MouseArea {
+                    id: copyArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.copyAll()
+                }
+                Timer { id: copyFeedback; interval: 1500 }
+            }
         }
     }
 }

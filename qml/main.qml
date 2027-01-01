@@ -531,12 +531,29 @@ Window {
             }
         }
 
+        Shortcut {
+            sequences: ["Ctrl+,", "Meta+,"]
+            enabled: !updateOverlay.shown
+            onActivated: {
+                if (sizing.inSettings) mainWindow.openTranslator()
+                else mainWindow.openSettings()
+            }
+        }
+
+        Shortcut {
+            sequences: ["Ctrl+Shift+P", "Meta+Shift+P"]
+            enabled: !updateOverlay.shown
+            onActivated: mainWindow.setPinned(!mainWindow.pinned)
+        }
+
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Escape) {
                 if (updateOverlay.shown) {
                     updateOverlay.dismiss()
                 } else if (!sizing.inSettings && appView.dismissPopups()) {
                     // Close open in-window popups first.
+                } else if (sizing.inSettings) {
+                    mainWindow.openTranslator()
                 } else {
                     closeWindowAnimation.start()
                 }
@@ -603,6 +620,7 @@ Window {
                 onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }
                 onDragEnded: mainWindow.finishWindowDrag()
                 onDragCanceled: mainWindow.cancelWindowDrag()
+                onScreenshotRequested: mainWindow.handleApplicationCommand("translate-screenshot")
                 onSettingClicked: mainWindow.openSettings()
             }
 

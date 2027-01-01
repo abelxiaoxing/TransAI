@@ -831,6 +831,40 @@ private slots:
                                 .arg(popupBottom).arg(Setting::kMinWindowHeight)));
     }
 
+    void switchingTargetLanguageAutoRetranslatesAndAutoHandlesKana() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("first english") << answer("second japanese");
+        Page page;
+        page.openTranslator(server);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "translateSelection", Q_ARG(QVariant, QStringLiteral("你好"))));
+        QTRY_VERIFY(page.text("first english"));
+        QCOMPARE(server.receivedBodies.size(), 1);
+
+        auto* combo = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("langSelector"));
+        QVERIFY(combo);
+        combo->setProperty("currentIndex", 4); // 日本語
+        QMetaObject::invokeMethod(combo, "activated", Q_ARG(int, 4));
+        QTRY_VERIFY(page.text("second japanese"));
+        QCOMPARE(server.receivedBodies.size(), 2);
+        QVERIFY(server.receivedBodies.last().contains("日本語"));
+
+        // Auto target language for Japanese Kana follows the UI language.
+        combo->setProperty("currentIndex", 0); // Auto
+        page.setting.displayLanguage("zh-CN");
+        QVariant target;
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "targetLanguage",
+                                          Q_RETURN_ARG(QVariant, target),
+                                          Q_ARG(QVariant, QStringLiteral("こんにちは"))));
+        QCOMPARE(target.toString(), QStringLiteral("简体中文"));
+
+        page.setting.displayLanguage("en");
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "targetLanguage",
+                                          Q_RETURN_ARG(QVariant, target),
+                                          Q_ARG(QVariant, QStringLiteral("こんにちは"))));
+        QCOMPARE(target.toString(), QStringLiteral("English"));
+    }
+
     void clipboardImagePasteTriggersScreenshotTranslation() {
         FakeChatServer server;
         QVERIFY(server.start());
@@ -848,6 +882,39 @@ private slots:
         QTRY_VERIFY(page.text("pasted image result"));
         QCOMPARE(server.receivedBodies.size(), 1);
         QVERIFY(server.receivedBodies.first().contains("data:image/jpeg;base64,"));
+    }
+
+    void errorShowsRecoveryActionsAndEscapeLeavesSettingsBeforeHiding() {
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.applyProviderConfig("openai");
+        page.setting.openaiApiKey("");
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto* ctx = qmlContext(window);
+        auto* appView = qobject_cast<QQuickItem*>(ctx->objectForName("appView"));
+        QVERIFY(appView);
+        QVERIFY(QMetaObject::invokeMethod(appView, "translateSelection", Q_ARG(QVariant, QStringLiteral("hello"))));
+        QTRY_VERIFY(withText(window->contentItem(), "Open Settings"));
+        QTRY_VERIFY(withText(window->contentItem(), "Retry"));
+
+        // Open Settings, then press Escape: should return to translator, NOT hide the window.
+        QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
+        auto* pageStack = ctx->objectForName("pageStack");
+        QVERIFY(pageStack);
+        QCOMPARE(pageStack->property("currentIndex").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(pageStack->property("currentIndex").toInt(), 0);
+        QVERIFY(window->isVisible());
     }
 };
 
