@@ -1,6 +1,7 @@
 #ifndef SCREENSHOTPREVIEWPROVIDER_H
 #define SCREENSHOTPREVIEWPROVIDER_H
 
+#include <QHash>
 #include <QImage>
 #include <QMutex>
 #include <QObject>
@@ -30,7 +31,16 @@ public:
     Q_INVOKABLE QUrl publish(const QImage& image);
     Q_INVOKABLE void clear();
 
+    // Zero-copy screen-grab slots for the fullscreen region-selection overlay:
+    // serves raw QImages straight to QML without JPEG/Base64 round-trips.
+    Q_INVOKABLE QUrl publishScreenGrab(int slot, const QImage& image);
+    Q_INVOKABLE void clearScreenGrabs();
+
+    // Loads a dropped local image file (png/jpg/webp/bmp) into a QImage.
+    Q_INVOKABLE QImage loadImageFile(const QUrl& url) const;
+
     QImage image() const;
+    QImage screenGrab(const QString& key) const;
     QSize imageSize() const;
 
 signals:
@@ -43,7 +53,9 @@ private:
 
     mutable QMutex m_mutex;
     QImage m_image;
+    QHash<QString, QImage> m_screenGrabs;
     quint64 m_generation = 0;
+    quint64 m_screenGeneration = 0;
 };
 
 class ScreenshotPreviewProvider : public QQuickImageProvider {

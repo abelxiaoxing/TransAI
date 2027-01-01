@@ -41,6 +41,10 @@ public:
     // finished handler never fires for it. Emits translationStopped.
     Q_INVOKABLE void abort();
 
+    // Pre-warms DNS + TCP + TLS on the shared connection pool before a request
+    // is actually dispatched (e.g. when a global hotkey fires).
+    Q_INVOKABLE void preconnect(const QString& provider, const QString& apiServer);
+
 signals:
     void responseDataChanged();
     void responseErrorChanged();
@@ -68,9 +72,23 @@ protected:
     // in-flight request, resets state, emits translationStarted and sends.
     void startRequest(const PendingRequest& request);
 
+    // Async two-phase entry point for subclasses that do off-thread payload
+    // preparation (e.g. Vision image scaling/JPEG encoding) after validation:
+    //   1. beginAsyncRequest() cancels prior work, sets isRequesting = true,
+    //      and emits translationStarted() immediately.
+    //   2. dispatchPreparedRequest() sends the HTTP POST once preparation ends,
+    //      or failActiveRequest() emits translationFailed() on prep failure.
+    void beginAsyncRequest();
+    void dispatchPreparedRequest(const PendingRequest& request);
+    void failActiveRequest(const QString& message);
+
     // Validation-failure path: records the error and emits translationFailed
     // without ever emitting translationStarted (isRequesting stays false).
     void failValidation(const QString& message);
+
+    // Called whenever a request is cancelled/aborted so subclasses can discard
+    // any in-flight off-thread preparation.
+    virtual void onRequestCancelled();
 
     // Called right before decorateFailureMessage() on a network/server failure
     // (never on failValidation()). httpStatus is 0 for transport/timeout errors.

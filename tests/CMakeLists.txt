@@ -81,13 +81,14 @@ set(chat_sources
     ${CMAKE_SOURCE_DIR}/src/translation/StreamParser.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/NetworkErrorMapper.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/ProviderEndpointBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/providers/SharedNetworkAccessManager.cpp
     ${CMAKE_SOURCE_DIR}/src/providers/ThinkingPolicy.cpp
     ${CMAKE_SOURCE_DIR}/src/vision/VisionTranslationService.cpp
     ${CMAKE_SOURCE_DIR}/src/vision/ImagePayloadBuilder.cpp
 )
 add_executable(tst_streamingchatclient tst_streamingchatclient.cpp ${chat_sources})
 target_include_directories(tst_streamingchatclient PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(tst_streamingchatclient PRIVATE Qt6::Gui Qt6::Network Qt6::Test)
+target_link_libraries(tst_streamingchatclient PRIVATE Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Test)
 add_test(NAME tst_streamingchatclient COMMAND tst_streamingchatclient)
 
 # Exercise actual AppView / Settings controls against loopback endpoints.
@@ -180,8 +181,7 @@ add_test(NAME tst_screenshotgeometry COMMAND tst_screenshotgeometry)
 
 add_executable(tst_screenshotcapture tst_screenshotcapture.cpp
     ${CMAKE_SOURCE_DIR}/src/capture/ScreenshotCaptureService.cpp
-    ${CMAKE_SOURCE_DIR}/src/capture/PortalScreenshotBackend.cpp
-    ${CMAKE_SOURCE_DIR}/src/vision/ImagePayloadBuilder.cpp)
+    ${CMAKE_SOURCE_DIR}/src/capture/PortalScreenshotBackend.cpp)
 target_include_directories(tst_screenshotcapture PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_screenshotcapture PRIVATE Qt6::Gui Qt6::Test)
 add_test(NAME tst_screenshotcapture COMMAND tst_screenshotcapture)

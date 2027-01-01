@@ -79,6 +79,7 @@ set(HEADERS
     src/providers/ProviderEndpointBuilder.h
     src/providers/NetworkErrorMapper.h
     src/providers/ModelDiscoveryService.h
+    src/providers/SharedNetworkAccessManager.h
     src/providers/ThinkingPolicy.h
     src/input/GlobalShortcutManager.h
     src/input/GlobalClickMonitor.h
@@ -111,6 +112,7 @@ set(SOURCES
     src/providers/ProviderEndpointBuilder.cpp
     src/providers/NetworkErrorMapper.cpp
     src/providers/ModelDiscoveryService.cpp
+    src/providers/SharedNetworkAccessManager.cpp
     src/providers/ThinkingPolicy.cpp
     src/input/GlobalShortcutManager.cpp
     src/input/GlobalClickMonitor.cpp

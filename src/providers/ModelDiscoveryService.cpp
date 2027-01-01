@@ -12,20 +12,21 @@
 #include "providers/ProviderDefaults.h"
 #include "providers/ProviderEndpointBuilder.h"
 #include "providers/ProviderRequest.h"
+#include "providers/SharedNetworkAccessManager.h"
 
 namespace {
 // Whole-request cap; detection is a single small GET, so 30s is generous.
+constexpr int kTransferTimeoutMs = 15 * 1000;
 constexpr int kOverallTimeoutMs = 30 * 1000;
 } // namespace
 
 ModelDiscoveryService::ModelDiscoveryService(QObject* parent)
     : QObject(parent)
-    , m_networkManager(new QNetworkAccessManager(this))
+    , m_networkManager(SharedNetworkAccessManager::instance())
     , m_reply(nullptr)
     , m_overallTimeout(new QTimer(this))
     , m_isDetecting(false)
 {
-    m_networkManager->setTransferTimeout(15 * 1000);
     m_overallTimeout->setSingleShot(true);
     m_overallTimeout->setInterval(kOverallTimeoutMs);
     connect(m_overallTimeout, &QTimer::timeout, this, [this]() {
@@ -70,8 +71,9 @@ void ModelDiscoveryService::detectModels(QString apiServer, QString apiKey, QStr
 
     setIsDetecting(true);
 
-    const auto request = ProviderRequest::json(ProviderEndpointBuilder::buildModelListUrl(apiServer, normalizedProvider),
-                                               normalizedProvider, apiKey);
+    auto request = ProviderRequest::json(ProviderEndpointBuilder::buildModelListUrl(apiServer, normalizedProvider),
+                                         normalizedProvider, apiKey);
+    request.setTransferTimeout(kTransferTimeoutMs);
 
     m_reply = m_networkManager->get(request);
     QNetworkReply* currentReply = m_reply;

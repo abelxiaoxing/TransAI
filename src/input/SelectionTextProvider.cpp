@@ -53,7 +53,7 @@ static_assert(WindowsSelectionFallbackPolicy::kVkRMenu == VK_RMENU);
 static_assert(WindowsSelectionFallbackPolicy::kVkLWin == VK_LWIN);
 static_assert(WindowsSelectionFallbackPolicy::kVkRWin == VK_RWIN);
 
-constexpr int kCopyPollIntervalMs = 15;
+constexpr int kCopyPollIntervalMs = 5;
 constexpr qint64 kModifierReleaseTimeoutMs = 300;
 constexpr qint64 kSnapshotRetryTimeoutMs = 450;
 constexpr qint64 kClipboardWaitTimeoutMs = 350;

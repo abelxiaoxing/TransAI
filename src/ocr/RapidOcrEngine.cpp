@@ -90,12 +90,24 @@ public:
     }
 
     ~RapidOcrEngine() override {
-        // The worker captures `this`; never let it outlive the engine.
+        // Workers capture `this`; never let them outlive the engine.
+        m_warmUpFuture.waitForFinished();
         m_future.waitForFinished();
     }
 
     bool isAvailable() override { return m_available; }
     QString unavailableReason() const override { return m_unavailableReason; }
+
+    void warmUp() override {
+        if (!m_available || m_warmUpStarted) {
+            return;
+        }
+        m_warmUpStarted = true;
+        m_warmUpFuture = QtConcurrent::run([this]() {
+            QMutexLocker guard(&m_mutex);
+            ensureNetsLoaded();
+        });
+    }
 
     void recognize(const QImage& image) override {
         cancel();
@@ -325,6 +337,8 @@ private:
     QString m_loadError;
     QMutex m_mutex;
     quint64 m_generation = 0;
+    bool m_warmUpStarted = false;
+    QFuture<void> m_warmUpFuture;
     QFuture<OcrRunResult> m_future;
 };
 

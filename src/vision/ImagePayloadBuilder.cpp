@@ -30,9 +30,15 @@ ImagePayloadResult ImagePayloadBuilder::buildDataUrl(const QImage& image, int ma
     }
 
     QImage prepared = image;
-    if (prepared.width() > maxWidth) {
-        const int scaledHeight = qMax(1, prepared.height() * maxWidth / prepared.width());
-        prepared = prepared.scaled(maxWidth, scaledHeight, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const int longSide = qMax(prepared.width(), prepared.height());
+    if (longSide > maxWidth) {
+        if (prepared.width() >= prepared.height()) {
+            const int scaledHeight = qMax(1, prepared.height() * maxWidth / prepared.width());
+            prepared = prepared.scaled(maxWidth, scaledHeight, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        } else {
+            const int scaledWidth = qMax(1, prepared.width() * maxWidth / prepared.height());
+            prepared = prepared.scaled(scaledWidth, maxWidth, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
     }
 
     // JPEG has no alpha channel; composite onto white first so transparent

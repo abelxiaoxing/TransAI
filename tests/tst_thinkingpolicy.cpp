@@ -43,6 +43,12 @@ private slots:
         QTest::newRow("router-openai") << api << router << QString("openai/gpt-5.2") << routerOff << false;
         QTest::newRow("router-required") << api << router << QString("deepseek/deepseek-r1") << routerLow << true;
         QTest::newRow("router-alias") << api << router << QString("some-alias") << QJsonObject{} << false;
+        QTest::newRow("glm4.5") << api << direct << QString("glm-4.5-air") << disabled << false;
+        QTest::newRow("gemini2.5-flash") << api << direct << QString("gemini-2.5-flash") << none << false;
+        QTest::newRow("gemini2.5-pro") << api << direct << QString("gemini-2.5-pro") << low << false;
+        QTest::newRow("doubao-seed") << api << direct << QString("doubao-seed-1-6-flash") << disabled << false;
+        QTest::newRow("router-gemini-flash") << api << router << QString("google/gemini-2.5-flash") << routerOff << false;
+        QTest::newRow("router-gemini-pro") << api << router << QString("google/gemini-2.5-pro") << routerLow << false;
     }
 
     void requestParameters()

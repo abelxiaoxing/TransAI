@@ -37,6 +37,13 @@ ThinkingPolicy ThinkingPolicyBuilder::build(const QString& provider, const QStri
         || (name.contains("qwen") && name.contains("think"));
     const bool deepSeek = name.startsWith("deepseek");
     const bool reasoner = deepSeek && (name.contains("reasoner") || name.contains("-r1") || name.contains("-r2"));
+    const bool glmThinking = name.startsWith("glm-4.5") || name.startsWith("glm-4.6")
+        || name.startsWith("glm-4.7") || name.startsWith("glm-z1");
+    const bool glmRequired = name.startsWith("glm-z1");
+    const bool geminiThinking = name.startsWith("gemini-2.5") || name.startsWith("gemini-3");
+    const bool geminiPro = geminiThinking && name.contains("pro");
+    const bool doubaoThinking = name.startsWith("doubao-seed") || name.contains("doubao-1-5-thinking");
+    const bool kimiThinking = name.startsWith("kimi") && name.contains("think");
     const QString effort = openAiEffort(name);
     policy.noThinkTag = qwen || reasoner;
 
@@ -46,15 +53,18 @@ ThinkingPolicy ThinkingPolicyBuilder::build(const QString& provider, const QStri
         policy.bodyParams.insert("reasoning_effort", name.startsWith("gpt-oss") ? "low" : "none");
     } else if (host == "openrouter.ai" || host.endsWith(".openrouter.ai")) {
         QString level = effort;
-        if (reasoner || name.contains("qwq") || name.contains("think") || name.contains("minimax"))
+        if (reasoner || glmRequired || geminiPro || kimiThinking
+            || name.contains("qwq") || name.contains("think") || name.contains("minimax"))
             level = "low";
-        else if (qwen || deepSeek)
+        else if (qwen || deepSeek || glmThinking || geminiThinking || doubaoThinking)
             level = "none";
         if (!level.isEmpty()) policy.bodyParams.insert("reasoning", QJsonObject{{"effort", level}});
-    } else if (deepSeek && !reasoner) {
+    } else if ((deepSeek && !reasoner) || (glmThinking && !glmRequired) || doubaoThinking || kimiThinking) {
         policy.bodyParams.insert("thinking", QJsonObject{{"type", "disabled"}});
     } else if (qwen) {
         policy.bodyParams.insert("enable_thinking", false);
+    } else if (geminiThinking) {
+        policy.bodyParams.insert("reasoning_effort", geminiPro ? "low" : "none");
     } else if (!effort.isEmpty()) {
         policy.bodyParams.insert("reasoning_effort", effort);
     }

@@ -12,11 +12,12 @@ QJsonArray PromptBuilder::buildMessages(const TranslationRequest& request, const
 {
     QJsonArray messages;
     const QString targetLanguage = effectiveTargetLanguage(request.targetLanguage);
-    // Tag-style delimiters are far less likely to appear inside user text than
-    // triple backticks, and are easier for the model to keep intact.
-    QString systemPrompt = QString("Translate the text enclosed in <text_to_translate> tags into %1. "
-                                   "Only return the translated result; do not interpret it, "
-                                   "do not include the tags.").arg(targetLanguage);
+    // Keep the static instruction prefix first for provider KV-cache hits,
+    // with the variable target language at the end. Tag delimiters avoid
+    // colliding with backticks inside code/markdown input.
+    QString systemPrompt = QStringLiteral(
+        "Translate the text inside <text_to_translate> tags accurately and naturally. "
+        "Output only the translation without tags or commentary. Target language: %1.").arg(targetLanguage);
     const QString userMsg = "<text_to_translate>" + request.text + "</text_to_translate>";
 
     systemPrompt += policy.promptSuffix();

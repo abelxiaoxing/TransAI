@@ -42,6 +42,7 @@ signals:
     void lastFailureVisionUnsupportedChanged();
 
 protected:
+    void onRequestCancelled() override;
     void onTerminalFailure(const QString& rawError, int httpStatus) override;
     QString decorateFailureMessage(const QString& error) const override;
 
@@ -59,6 +60,7 @@ private:
     void setLastFailureVisionUnsupported(bool unsupported);
 
     bool m_lastFailureVisionUnsupported = false;
+    quint64 m_encodeGeneration = 0;
 };
 
 #endif // VISION_TRANSLATION_SERVICE_H

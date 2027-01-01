@@ -1,5 +1,7 @@
 #include "app/ScreenshotPreviewProvider.h"
 
+#include <QFileInfo>
+#include <QImageReader>
 #include <QMutexLocker>
 
 ScreenshotPreviewStore::ScreenshotPreviewStore(QObject* parent)
@@ -41,6 +43,39 @@ QImage ScreenshotPreviewStore::image() const {
     return m_image;
 }
 
+QUrl ScreenshotPreviewStore::publishScreenGrab(int slot, const QImage& image) {
+    if (image.isNull()) {
+        return QUrl();
+    }
+    QString key;
+    {
+        QMutexLocker locker(&m_mutex);
+        key = QStringLiteral("screen/%1/%2").arg(++m_screenGeneration).arg(slot);
+        m_screenGrabs.insert(key, image);
+    }
+    return QUrl(QStringLiteral("image://transai-screenshot/") + key);
+}
+
+void ScreenshotPreviewStore::clearScreenGrabs() {
+    QMutexLocker locker(&m_mutex);
+    m_screenGrabs.clear();
+}
+
+QImage ScreenshotPreviewStore::screenGrab(const QString& key) const {
+    QMutexLocker locker(&m_mutex);
+    return m_screenGrabs.value(key);
+}
+
+QImage ScreenshotPreviewStore::loadImageFile(const QUrl& url) const {
+    const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        return QImage();
+    }
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    return reader.read();
+}
+
 QSize ScreenshotPreviewStore::imageSize() const {
     QMutexLocker locker(&m_mutex);
     return m_image.size();
@@ -51,9 +86,9 @@ ScreenshotPreviewProvider::ScreenshotPreviewProvider(const ScreenshotPreviewStor
     , m_store(store) {}
 
 QImage ScreenshotPreviewProvider::requestImage(const QString& id, QSize* size, const QSize& requested) {
-    Q_UNUSED(id);
-
-    const QImage image = m_store->image();
+    const QImage image = id.startsWith(QLatin1String("screen/"))
+        ? m_store->screenGrab(id)
+        : m_store->image();
     if (size) {
         *size = image.size();
     }

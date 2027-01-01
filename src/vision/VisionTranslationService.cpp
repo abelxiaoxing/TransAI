@@ -1,7 +1,9 @@
 #include "vision/VisionTranslationService.h"
 
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include "providers/ProviderDefaults.h"
 #include "providers/ThinkingPolicy.h"
@@ -109,6 +111,10 @@ void VisionTranslationService::translateImage(const QImage& image, const QString
         failValidation(QStringLiteral("No screenshot image was provided"));
         return;
     }
+    if (image.width() < 8 || image.height() < 8) {
+        failValidation(QStringLiteral("The captured image is too small"));
+        return;
+    }
     if (request.model.isEmpty()) {
         failValidation(QStringLiteral("Please select a model"));
         return;
@@ -118,15 +124,33 @@ void VisionTranslationService::translateImage(const QImage& image, const QString
         return;
     }
 
-    const ImagePayloadResult payload = ImagePayloadBuilder::buildDataUrl(
-        image, maxImageWidth, jpegQuality);
-    if (!payload.ok) {
-        failValidation(payload.error);
-        return;
-    }
-    request.imageDataUrl = payload.dataUrl;
+    // Offload scaling + JPEG/Base64 encoding to a worker thread so the UI
+    // enters "Translating..." immediately without stalling animations.
+    beginAsyncRequest();
+    const quint64 generation = ++m_encodeGeneration;
+    auto* watcher = new QFutureWatcher<ImagePayloadResult>(this);
+    connect(watcher, &QFutureWatcher<ImagePayloadResult>::finished, this,
+            [this, watcher, generation, request]() mutable {
+        const ImagePayloadResult payload = watcher->result();
+        watcher->deleteLater();
+        if (generation != m_encodeGeneration) {
+            return;
+        }
+        if (!payload.ok) {
+            failActiveRequest(payload.error);
+            return;
+        }
+        request.imageDataUrl = payload.dataUrl;
+        dispatchPreparedRequest(buildPendingRequest(request));
+    });
+    watcher->setFuture(QtConcurrent::run([image, maxImageWidth, jpegQuality]() {
+        return ImagePayloadBuilder::buildDataUrl(image, maxImageWidth, jpegQuality);
+    }));
+}
 
-    startRequest(buildPendingRequest(request));
+void VisionTranslationService::onRequestCancelled()
+{
+    ++m_encodeGeneration;
 }
 
 VisionTranslationService::PendingRequest VisionTranslationService::buildPendingRequest(const VisionRequest& request) const
@@ -135,12 +159,27 @@ VisionTranslationService::PendingRequest VisionTranslationService::buildPendingR
 
     // Vision instruction lives in this module on purpose: image payloads
     // never go through PromptBuilder (text-only).
-    QString systemPrompt = QStringLiteral(
-        "Extract the text from the image and translate it into %1. "
-        "Preserve the original line breaks and layout. Only return the translated result; "
-        "do not describe the image, do not add explanations. "
-        "If the image contains no readable text, reply with a single line: [no text recognized]")
-        .arg(request.targetLanguage);
+    QString systemPrompt;
+    if (request.targetLanguage == QLatin1String("__auto_zh__")) {
+        systemPrompt = QStringLiteral(
+            "Extract the text from the image and translate it. "
+            "If the text is predominantly Chinese, translate it into English; otherwise translate it into 简体中文. "
+            "Preserve line breaks and layout. Output only the translation; do not describe the image or add explanations. "
+            "If there is no readable text, reply with a single line: [no text recognized]");
+    } else if (request.targetLanguage == QLatin1String("__auto_en__")) {
+        systemPrompt = QStringLiteral(
+            "Extract the text from the image and translate it. "
+            "If the text is predominantly English, translate it into 简体中文; otherwise translate it into English. "
+            "Preserve line breaks and layout. Output only the translation; do not describe the image or add explanations. "
+            "If there is no readable text, reply with a single line: [no text recognized]");
+    } else {
+        systemPrompt = QStringLiteral(
+            "Extract the text from the image and translate it into %1. "
+            "Preserve the original line breaks and layout. Only return the translated result; "
+            "do not describe the image, do not add explanations. "
+            "If the image contains no readable text, reply with a single line: [no text recognized]")
+            .arg(request.targetLanguage);
+    }
     systemPrompt += policy.promptSuffix();
 
     QJsonObject userText;

@@ -35,12 +35,14 @@ public:
     Q_INVOKABLE void captureInteractive();
 
     // In-app region selection protocol (non-Wayland path). After
-    // regionSelectionRequested(), QML reads grabbedScreenInfos() to build the
-    // overlays, then answers with exactly one of finish/cancel.
-    // Each info: {screenIndex, previewWidth, previewHeight, dataUrl}.
+    // regionSelectionRequested(), QML reads grabbedScreenInfos() and
+    // grabbedScreenImage(slot) to build zero-copy overlays via the image
+    // provider, then answers with exactly one of finish/cancel.
+    // Each info: {screenIndex, previewWidth, previewHeight}.
     // screenIndex identifies the original GUI screen; finishRegionSelection
     // takes the compact slot in this list and a rect in preview pixels.
     Q_INVOKABLE QVariantList grabbedScreenInfos() const;
+    Q_INVOKABLE QImage grabbedScreenImage(int captureSlot) const;
     Q_INVOKABLE void finishRegionSelection(int captureSlot, int x, int y, int width, int height);
     Q_INVOKABLE void cancelRegionSelection();
 
@@ -65,8 +67,6 @@ private:
     struct GrabbedScreen {
         int screenIndex;
         QImage original;
-        QSize previewSize;
-        QString dataUrl;
     };
     QList<GrabbedScreen> m_grabbedScreens;
 };

@@ -9,7 +9,6 @@
 
 #include "capture/PortalScreenshotBackend.h"
 #include "capture/ScreenshotGeometry.h"
-#include "vision/ImagePayloadBuilder.h"
 
 namespace {
 bool isWaylandSession()
@@ -17,11 +16,7 @@ bool isWaylandSession()
     return QGuiApplication::platformName().toLower().contains(QLatin1String("wayland"));
 }
 
-// Preview encoding for the region-selection overlay: capped at 1920px wide
-// (mapping math in finishRegionSelection compensates), JPEG quality 80 —
-// the preview is display-only, the crop always comes from the original grab.
-constexpr int kPreviewMaxWidth = 1920;
-constexpr int kPreviewJpegQuality = 80;
+constexpr int kMinGrabDimension = 8;
 } // namespace
 
 ScreenshotCaptureService::ScreenshotCaptureService(QObject* parent)
@@ -70,11 +65,10 @@ void ScreenshotCaptureService::beginRegionSelection(int screenCount, const std::
 {
     for (int index = 0; index < screenCount; ++index) {
         const QImage image = grabScreen(index);
-        const ImagePayloadResult preview = ImagePayloadBuilder::buildDataUrl(image, kPreviewMaxWidth, kPreviewJpegQuality);
-        if (!preview.ok) {
+        if (image.isNull() || image.width() < kMinGrabDimension || image.height() < kMinGrabDimension) {
             continue;
         }
-        m_grabbedScreens.append({index, image, preview.finalSize, QString::fromLatin1(preview.dataUrl)});
+        m_grabbedScreens.append({index, image});
     }
 
     if (m_grabbedScreens.isEmpty()) {
@@ -91,13 +85,19 @@ QVariantList ScreenshotCaptureService::grabbedScreenInfos() const
     QVariantList infos;
     infos.reserve(m_grabbedScreens.size());
     for (const auto& screen : m_grabbedScreens) {
-        // QVariant shares the QString payload; repeated reads need no re-encoding.
         infos.append(QVariantMap{{QStringLiteral("screenIndex"), screen.screenIndex},
-                                 {QStringLiteral("previewWidth"), screen.previewSize.width()},
-                                 {QStringLiteral("previewHeight"), screen.previewSize.height()},
-                                 {QStringLiteral("dataUrl"), screen.dataUrl}});
+                                 {QStringLiteral("previewWidth"), screen.original.width()},
+                                 {QStringLiteral("previewHeight"), screen.original.height()}});
     }
     return infos;
+}
+
+QImage ScreenshotCaptureService::grabbedScreenImage(int captureSlot) const
+{
+    if (captureSlot < 0 || captureSlot >= m_grabbedScreens.size()) {
+        return QImage();
+    }
+    return m_grabbedScreens.at(captureSlot).original;
 }
 
 void ScreenshotCaptureService::finishRegionSelection(int captureSlot, int x, int y, int width, int height)
@@ -117,7 +117,7 @@ void ScreenshotCaptureService::finishRegionSelection(int captureSlot, int x, int
     // Map preview-pixel coordinates back onto the original image (pure
     // helper, unit-tested in tst_screenshotgeometry).
     const QRect bounded = ScreenshotGeometry::mapPreviewRectToOriginal(
-        screen.original.size(), screen.previewSize, QRect(x, y, width, height));
+        screen.original.size(), screen.original.size(), QRect(x, y, width, height));
 
     const QImage cropped = bounded.isEmpty() ? QImage() : screen.original.copy(bounded);
     m_grabbedScreens.clear();

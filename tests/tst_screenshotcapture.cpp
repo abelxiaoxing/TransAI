@@ -38,11 +38,7 @@ void TestScreenshotCapture::handsOnlySuccessfulScreensToSelector()
         QCOMPARE(info.value("screenIndex").toInt(), screenIndex);
         QCOMPARE(info.value("previewWidth").toInt(), screens.at(screenIndex).width());
         QCOMPARE(info.value("previewHeight").toInt(), screens.at(screenIndex).height());
-        const QByteArray url = info.value("dataUrl").toString().toLatin1();
-        const QByteArray prefix = "data:image/jpeg;base64,";
-        QVERIFY(url.startsWith(prefix));
-        const QImage preview = QImage::fromData(QByteArray::fromBase64(url.mid(prefix.size())), "JPEG");
-        QCOMPARE(preview.size(), screens.at(screenIndex).size());
+        QCOMPARE(service.grabbedScreenImage(slot), screens.at(screenIndex));
     }
     QCOMPARE(service.grabbedScreenInfos(), infos);
 
@@ -52,6 +48,7 @@ void TestScreenshotCapture::handsOnlySuccessfulScreensToSelector()
     QCOMPARE(captured.first().first().value<QImage>(), last.copy(5, 8, 12, 10));
     QVERIFY(!service.captureInProgress());
     QVERIFY(service.grabbedScreenInfos().isEmpty());
+    QVERIFY(service.grabbedScreenImage(0).isNull());
 }
 
 QTEST_GUILESS_MAIN(TestScreenshotCapture)

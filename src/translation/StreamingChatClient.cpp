@@ -7,6 +7,7 @@
 #include "providers/NetworkErrorMapper.h"
 #include "providers/ProviderEndpointBuilder.h"
 #include "providers/ProviderRequest.h"
+#include "providers/SharedNetworkAccessManager.h"
 #include "providers/ThinkingPolicy.h"
 
 namespace {
@@ -32,16 +33,17 @@ StreamingChatClient::PendingRequest StreamingChatClient::chatRequest(
     const QString policyKey = provider + '\n' + endpoint.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery
                                                                 | QUrl::RemoveFragment) + '\n' + model;
     const auto* learned = acceptedFallbacks.object(policyKey);
-    return {ProviderRequest::json(endpoint, provider, key),
+    QNetworkRequest request = ProviderRequest::json(endpoint, provider, key);
+    request.setTransferTimeout(kInactivityTimeoutMs);
+    return {std::move(request),
             {{"model", model}, {"stream", true}, {"messages", messages}}, policyKey, learned ? *learned : params};
 }
 
 StreamingChatClient::StreamingChatClient(QObject* parent)
     : QObject(parent)
-    , m_networkManager(new QNetworkAccessManager(this))
+    , m_networkManager(SharedNetworkAccessManager::instance())
     , m_overallTimeout(new QTimer(this))
 {
-    m_networkManager->setTransferTimeout(kInactivityTimeoutMs);
     m_overallTimeout->setSingleShot(true);
     m_overallTimeout->setInterval(kOverallTimeoutMs);
     connect(m_overallTimeout, &QTimer::timeout, this, [this]() {
@@ -77,14 +79,26 @@ bool StreamingChatClient::isRequesting() const
 
 void StreamingChatClient::abort()
 {
-    if (!m_reply) {
+    if (!m_reply && !m_isRequesting) {
         return;
     }
     cancelCurrentRequest();
     emit translationStopped();
 }
 
+void StreamingChatClient::preconnect(const QString& provider, const QString& apiServer)
+{
+    const QUrl endpoint = ProviderEndpointBuilder::buildChatCompletionUrl(apiServer, provider);
+    SharedNetworkAccessManager::preconnect(endpoint);
+}
+
 void StreamingChatClient::startRequest(const PendingRequest& request)
+{
+    beginAsyncRequest();
+    dispatchPreparedRequest(request);
+}
+
+void StreamingChatClient::beginAsyncRequest()
 {
     cancelCurrentRequest();
 
@@ -93,12 +107,29 @@ void StreamingChatClient::startRequest(const PendingRequest& request)
     // Fresh retry budget per user-facing request.
     m_thinkingRetryUsed = false;
 
-    m_pendingRequest = request;
     m_streamParser.reset();
     setIsRequesting(true);
     emit translationStarted();
+}
 
+void StreamingChatClient::dispatchPreparedRequest(const PendingRequest& request)
+{
+    if (!m_isRequesting) {
+        return;
+    }
+    m_pendingRequest = request;
     sendPendingRequest();
+}
+
+void StreamingChatClient::failActiveRequest(const QString& message)
+{
+    cancelCurrentRequest();
+    setResponseError(message);
+    emit translationFailed(m_responseError);
+}
+
+void StreamingChatClient::onRequestCancelled()
+{
 }
 
 void StreamingChatClient::failValidation(const QString& message)
@@ -129,7 +160,7 @@ void StreamingChatClient::sendPendingRequest()
     QJsonObject body = m_pendingRequest.body;
     const auto& params = m_pendingRequest.thinkingParams;
     for (auto it = params.constBegin(); it != params.constEnd(); ++it) body.insert(it.key(), it.value());
-    const QByteArray payload = QJsonDocument(body).toJson();
+    const QByteArray payload = QJsonDocument(body).toJson(QJsonDocument::Compact);
     m_reply = m_networkManager->post(m_pendingRequest.networkRequest, payload);
     QNetworkReply* currentReply = m_reply;
     m_overallTimeout->start();
@@ -223,15 +254,14 @@ void StreamingChatClient::sendPendingRequest()
 void StreamingChatClient::cancelCurrentRequest()
 {
     m_overallTimeout->stop();
-    if (!m_reply) {
-        return;
+    onRequestCancelled();
+    if (m_reply) {
+        QNetworkReply* reply = m_reply;
+        m_reply = nullptr;
+        disconnect(reply, nullptr, this, nullptr);
+        reply->abort();
+        reply->deleteLater();
     }
-
-    QNetworkReply* reply = m_reply;
-    m_reply = nullptr;
-    disconnect(reply, nullptr, this, nullptr);
-    reply->abort();
-    reply->deleteLater();
     m_streamParser.reset();
     setIsRequesting(false);
 }

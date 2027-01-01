@@ -21,6 +21,7 @@ private slots:
     void tinyImageFails();
     void normalImageProducesDataUrl();
     void wideImageIsScaledDown();
+    void tallImageIsScaledDown();
     void narrowImageKeepsSize();
     void alphaIsFlattened();
     void highDpiGrabFillsJpegCanvas();
@@ -55,6 +56,14 @@ void TestImagePayloadBuilder::wideImageIsScaledDown()
     QVERIFY2(result.ok, qPrintable(result.error));
     QCOMPARE(result.finalSize.width(), 1600);
     QCOMPARE(result.finalSize.height(), 800);
+}
+
+void TestImagePayloadBuilder::tallImageIsScaledDown()
+{
+    const ImagePayloadResult result = buildSolid(QSize(800, 3200), 1600, 85);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.finalSize.width(), 400);
+    QCOMPARE(result.finalSize.height(), 1600);
 }
 
 void TestImagePayloadBuilder::narrowImageKeepsSize()

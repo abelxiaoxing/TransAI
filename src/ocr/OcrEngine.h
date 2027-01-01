@@ -45,6 +45,8 @@ public:
     // forever. tests/tst_rapidocr.cpp::recognizeIsCallableFromQml guards it.
     Q_INVOKABLE virtual void recognize(const QImage& image) = 0;
     Q_INVOKABLE virtual void cancel() = 0;
+    // Optional background pre-load so the first OCR capture has zero cold-start lag.
+    Q_INVOKABLE virtual void warmUp() {}
 
 signals:
     void availableChanged();
