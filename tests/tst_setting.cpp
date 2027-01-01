@@ -641,15 +641,22 @@ void TestSetting::followCursorAndDefaultShortcutsRoundTrip()
     {
         Setting setting;
         QVERIFY(!setting.followCursor());
+        QVERIFY(!setting.hasWindowPosition());
         QCOMPARE(setting.defaultShortCut(), QStringLiteral("Alt+E"));
         QCOMPARE(setting.defaultScreenshotShortCut(), QStringLiteral("Alt+D"));
         QCOMPARE(setting.defaultExtractTextShortCut(), QStringLiteral("Alt+F"));
         setting.followCursor(true);
+        setting.windowX(0);
+        setting.windowY(145);
+        setting.hasWindowPosition(true);
         setting.updateConfig();
     }
     {
         const Setting restarted;
         QVERIFY(restarted.followCursor());
+        QVERIFY(restarted.hasWindowPosition());
+        QCOMPARE(restarted.windowX(), 0);
+        QCOMPARE(restarted.windowY(), 145);
     }
 }
 

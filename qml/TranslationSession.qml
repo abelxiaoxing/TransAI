@@ -17,12 +17,42 @@ Item {
     property string rawError: ""
     property string cacheHitKey: ""
     property var activeRequest: null
-    // Keep the original QImage in a direct property, never in a JS request bag.
+    // Vision-mode preview image (replaces the input panel while active).
     property var preview: null
+    // Last captured screenshot retained across Vision, OCR and Extract modes
+    // so users can proofread OCR against the original image or switch routes
+    // without re-capturing.
+    property var capturedImage: null
     signal started()
     signal cancelPendingSelection()
     signal sourceReady(string text)
     signal extracted()
+    signal restored(var entry)
+
+    function preconnect() {
+        translation.preconnect(setting.provider, setting.apiServer)
+    }
+
+    // Character-ratio auto target language resolver shared by both text
+    // translation and OCR fallback from a Vision "auto" screenshot request.
+    function resolveAutoTextLanguage(text, autoToken) {
+        if (autoToken !== "__auto_zh__" && autoToken !== "__auto_en__") {
+            return autoToken
+        }
+        const uiPrimary = autoToken === "__auto_zh__" ? "简体中文" : "English"
+        if (!text) return uiPrimary
+        const kanaHangul = (text.match(/[\u3040-\u30ff\uac00-\ud7af]/g) || []).length
+        const han = (text.match(/[\u3400-\u9fff\uf900-\ufaff]/g) || []).length
+        const latin = (text.match(/[A-Za-z]/g) || []).length
+        const total = kanaHangul + han + latin
+        if (kanaHangul >= 2 || (total > 0 && kanaHangul / total >= 0.15)) {
+            return uiPrimary
+        }
+        if (han > 0 && (latin === 0 || han / (han + latin) >= 0.30)) {
+            return "English"
+        }
+        return "简体中文"
+    }
 
     function cancel() {
         activeRequest = null
@@ -44,6 +74,9 @@ Item {
         cancel()
         task = nextTask
         preview = null
+        if (nextTask === TranslationSession.Text) {
+            capturedImage = null
+        }
         output = ""
         rawError = ""
         cacheHitKey = ""
@@ -58,37 +91,47 @@ Item {
 
     function restore(entry) {
         reset(TranslationSession.Text)
-        sourceReady(entry.source || "")
+        const src = entry.source || ""
+        const lang = entry.targetLanguage || ""
+        sourceReady(src)
         output = entry.result
+        if (src.trim().length > 0 && lang.length > 0) {
+            cacheHitKey = lang + "\n" + src.trim()
+            phase = TranslationSession.Cached
+        }
+        restored(entry)
         started()
     }
 
     function translate(text, language) {
         if (!text.trim()) return
-        const key = language + "\n" + text.trim()
+        const resolvedLang = resolveAutoTextLanguage(text, language)
+        const key = resolvedLang + "\n" + text.trim()
         const bypass = cacheHitKey === key
         reset(TranslationSession.Text)
-        submitText(text, language, bypass)
+        submitText(text, resolvedLang, bypass)
         started()
     }
 
     function submitText(text, language, bypass) {
-        const cached = bypass ? "" : translationHistory.findCachedResult(text, language)
+        const resolvedLang = resolveAutoTextLanguage(text, language)
+        const cached = bypass ? "" : translationHistory.findCachedResult(text, resolvedLang)
         if (cached) {
             activeRequest = null
             output = cached
-            cacheHitKey = language + "\n" + text.trim()
+            cacheHitKey = resolvedLang + "\n" + text.trim()
             phase = TranslationSession.Cached
             return
         }
         // Never consult live input/target controls when a response arrives.
-        activeRequest = Object.freeze({ service: translation, source: text, language: language })
+        activeRequest = Object.freeze({ service: translation, source: text, language: resolvedLang })
         phase = TranslationSession.Translating
-        translation.translate(text, language, setting.provider, setting.apiServer, setting.apiKey, setting.model)
+        translation.translate(text, resolvedLang, setting.provider, setting.apiServer, setting.apiKey, setting.model)
     }
 
     function screenshot(image, language) {
         reset(TranslationSession.Screenshot)
+        capturedImage = image
         const route = setting.resolveScreenshotRoute(ocrEngine.available)
         if (route === "ocr") {
             recognize(image, language)
@@ -107,6 +150,7 @@ Item {
 
     function extract(image) {
         reset(TranslationSession.Extract)
+        capturedImage = image
         recognize(image, "")
         started()
     }
@@ -128,7 +172,7 @@ Item {
 
     Timer {
         id: flush
-        interval: 50
+        interval: 25
         onTriggered: if (stream.target) session.output = stream.target.responseData
     }
     Timer {
@@ -140,7 +184,16 @@ Item {
     Connections {
         id: stream
         target: session.activeRequest ? session.activeRequest.service : null
-        function onResponseDataChanged() { if (!flush.running) flush.start() }
+        function onResponseDataChanged() {
+            // Paint the very first token with zero artificial delay, then
+            // coalesce subsequent chunks at ~40 Hz for smooth layout updates.
+            if (session.output.length === 0) {
+                flush.stop()
+                if (stream.target) session.output = stream.target.responseData
+                return
+            }
+            if (!flush.running) flush.start()
+        }
         function onTranslationFinished(text) {
             const request = session.activeRequest
             flush.stop()
@@ -149,8 +202,10 @@ Item {
             session.phase = TranslationSession.Ready
             if (request.service === vision)
                 setting.recordVisionCapability(request.provider, request.apiServer, request.model, true)
+            const storedLang = (request.language === "__auto_zh__" || request.language === "__auto_en__")
+                ? "" : request.language
             translationHistory.addEntry(session.task === TranslationSession.Text ? "text" : "screenshot",
-                                        request.source, text, request.language)
+                                        request.source, text, storedLang)
         }
         function onTranslationFailed(error) {
             const request = session.activeRequest

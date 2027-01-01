@@ -42,8 +42,11 @@ const char kScreenshotMaxImageWidthKey[] = "screenshotMaxImageWidth";
 const char kScreenshotJpegQualityKey[] = "screenshotJpegQuality";
 const char kVisionModelCapabilitiesKey[] = "visionModelCapabilities";
 const char kTargetLanguageKey[] = "targetLanguage";
+const char kFontScaleKey[] = "fontScale";
 const char kWindowWidthKey[] = "windowWidth";
 const char kWindowHeightKey[] = "windowHeight";
+const char kWindowXKey[] = "windowX";
+const char kWindowYKey[] = "windowY";
 const char kSettingsWindowWidthKey[] = "settingsWindowWidth";
 const char kSettingsWindowHeightKey[] = "settingsWindowHeight";
 const char kAutoStartKey[] = "autoStart";
@@ -164,8 +167,12 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
     // Main-view preference: empty targetLanguage = "not set" (QML falls back
     // to the first entry of its language list).
     // Window geometry: 0 = not set (QML falls back to its default geometry).
+    _fontScale = 1.0;
     _windowWidth = 0;
     _windowHeight = 0;
+    _hasWindowPosition = false;
+    _windowX = 0;
+    _windowY = 0;
     _settingsWindowWidth = 0;
     _settingsWindowHeight = 0;
     loadShortcuts({});
@@ -368,6 +375,12 @@ bool Setting::loadConfig()
 
     // Main-view preference (absent = not set).
     _targetLanguage = obj.value(kTargetLanguageKey).toString();
+    const double rawFontScale = obj.value(kFontScaleKey).toDouble(1.0);
+    const double clampedFontScale = (rawFontScale >= 0.85 && rawFontScale <= 1.45) ? rawFontScale : 1.0;
+    if (!qFuzzyCompare(_fontScale, clampedFontScale)) {
+        _fontScale = clampedFontScale;
+        emit fontScaleChanged();
+    }
 
     // Window geometry (absent/invalid = 0, QML falls back to its defaults).
     const auto dimension = [&obj](const char* key, int minimum, int maximum) {
@@ -376,6 +389,10 @@ bool Setting::loadConfig()
     };
     _windowWidth = dimension(kWindowWidthKey, kMinWindowWidth, kMaxWindowWidth);
     _windowHeight = dimension(kWindowHeightKey, kMinWindowHeight, kMaxWindowHeight);
+    const bool hasPos = obj.value(kWindowXKey).isDouble() && obj.value(kWindowYKey).isDouble();
+    _hasWindowPosition = hasPos;
+    _windowX = hasPos ? obj.value(kWindowXKey).toInt() : 0;
+    _windowY = hasPos ? obj.value(kWindowYKey).toInt() : 0;
     _settingsWindowWidth = dimension(kSettingsWindowWidthKey, kMinWindowWidth, kMaxWindowWidth);
     _settingsWindowHeight = dimension(kSettingsWindowHeightKey, kMinWindowHeight, kMaxWindowHeight);
 
@@ -521,6 +538,7 @@ void Setting::updateConfig()
         {kScreenshotMaxImageWidthKey, _screenshotMaxImageWidth},
         {kScreenshotJpegQualityKey, _screenshotJpegQuality},
         {kTargetLanguageKey, _targetLanguage},
+        {kFontScaleKey, qBound(0.85, _fontScale, 1.45)},
         {kWindowWidthKey, _windowWidth},
         {kWindowHeightKey, _windowHeight},
         {kSettingsWindowWidthKey, _settingsWindowWidth},
@@ -532,6 +550,10 @@ void Setting::updateConfig()
         {kUpdateCustomMirrorKey, _updateCustomMirror},
         {kSkippedUpdateVersionKey, _skippedUpdateVersion},
     };
+    if (_hasWindowPosition) {
+        settings.insert(kWindowXKey, _windowX);
+        settings.insert(kWindowYKey, _windowY);
+    }
     if (!m_visionCapabilities.isEmpty()) {
         QJsonObject capabilitiesObj;
         for (auto it = m_visionCapabilities.constBegin(); it != m_visionCapabilities.constEnd(); ++it) {

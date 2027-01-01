@@ -45,14 +45,18 @@ class Setting : public QObject
     // Main-view preference. Empty targetLanguage means "not set" (QML falls
     // back to the first entry of its language list).
     Q_PROPERTY_AUTO(QString, targetLanguage);
+    // Reading font scale factor for the translation view (0.85..1.45, default 1.0).
+    Q_PROPERTY_AUTO(double, fontScale);
 
-    // Main-window geometry. 0 means "not set" (QML falls back to its
-    // defaults); loaded values are clamped to the window's min/max bounds.
-    // Position (x/y) is deliberately not persisted: Wayland clients cannot
-    // position themselves, and the centered default + ensureWindowVisible()
-    // already keeps the window on screen.
+    // Main-window geometry & position. 0 means "not set" for width/height;
+    // hasWindowPosition gates windowX/windowY because (0, 0) is valid.
+    // Restored on non-Wayland platforms when "Last position" is selected,
+    // and always clamped to available screens via ensureWindowVisible().
     Q_PROPERTY_AUTO(int, windowWidth);
     Q_PROPERTY_AUTO(int, windowHeight);
+    Q_PROPERTY_AUTO(bool, hasWindowPosition);
+    Q_PROPERTY_AUTO(int, windowX);
+    Q_PROPERTY_AUTO(int, windowY);
     Q_PROPERTY_AUTO(int, settingsWindowWidth);
     Q_PROPERTY_AUTO(int, settingsWindowHeight);
 

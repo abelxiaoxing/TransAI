@@ -21,6 +21,8 @@ Flickable {
 
     readonly property real contentImplicitHeight: textedit.implicitHeight
     readonly property int lineCount: textedit.lineCount
+    readonly property bool canScrollUp: contentY > 2
+    readonly property bool canScrollDown: contentHeight - height - contentY > 2
     property real _lastContentHeight: 0
 
     contentWidth: width
@@ -107,6 +109,7 @@ Flickable {
         width: flick.width
         height: Math.max(implicitHeight, flick.height)
         font.pixelSize: flick.fontPixelSize
+        font.letterSpacing: 0.15
         selectByMouse: true
         selectByKeyboard: true
         color: flick.textColor

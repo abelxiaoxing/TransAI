@@ -19,24 +19,41 @@ Item {
     readonly property bool failed: session.phase === TranslationSession.Failed
     readonly property bool incomplete: session.phase === TranslationSession.Incomplete
     readonly property bool hasPreview: session.preview !== null
-    readonly property string previewImageUrl: session.preview ? screenshotPreview.publish(session.preview).toString() : ""
+    readonly property bool hasCapturedImage: session.capturedImage !== null
+    readonly property string previewImageUrl: session.capturedImage ? screenshotPreview.publish(session.capturedImage).toString() : ""
+    readonly property real fontScale: Math.max(0.85, Math.min(1.45, setting.fontScale || 1.0))
+    readonly property bool isOllamaActive: setting.provider === "ollama"
+    readonly property bool isConfigured: isOllamaActive
+        ? setting.ollamaModel.trim().length > 0
+        : setting.hasPlausibleApiKey(setting.openaiApiKey)
+    readonly property string activeModelLabel: {
+        const m = isOllamaActive ? setting.ollamaModel.trim() : setting.openaiModel.trim()
+        return m.length > 0 ? m : (isOllamaActive ? I18n.t("Ollama (Local)") : setting.defaultOpenAiModel)
+    }
     property bool previewPinned: false
     readonly property bool previewWindowOpen: screenshotPreviewWindow.visible
     readonly property bool previewWindowHovered: screenshotPreviewWindow.hovered
     readonly property bool previewWindowActive: screenshotPreviewWindow.active
     readonly property bool historyOpen: historyPopup.opened
-    readonly property bool isConfigError: {
-        if (!failed) return false
+    readonly property string errorFocusTarget: {
+        if (!failed) return ""
         const e = session.rawError.toLowerCase()
-        return e.indexOf("apikey") !== -1 || e.indexOf("api key") !== -1
-               || e.indexOf("select a model") !== -1 || e.indexOf("request rejected") !== -1
-               || e.indexOf("vision-capable model") !== -1 || e.indexOf("401") !== -1
-               || e.indexOf("403") !== -1 || e.indexOf("unauthorized") !== -1
+        if (e.indexOf("vision-capable model") !== -1) return "screenshot"
+        if (e.indexOf("select a model") !== -1) return "model"
+        if (e.indexOf("apikey") !== -1 || e.indexOf("api key") !== -1
+            || e.indexOf("401") !== -1 || e.indexOf("403") !== -1
+            || e.indexOf("unauthorized") !== -1 || e.indexOf("request rejected") !== -1) {
+            return "apiKey"
+        }
+        return ""
     }
+    readonly property bool isConfigError: errorFocusTarget.length > 0
     readonly property bool sourceOnly: !failed && !incomplete && !session.output && !hasPreview
                                        && session.phase !== TranslationSession.Translating
     readonly property bool canCollapseInput: !sourceOnly && !hasPreview && inputArea.lineCount > 2
     readonly property bool canClearInput: !hasPreview && !session.busy && inputText.length > 0 && !inputCollapsed
+    readonly property bool canReverseTranslate: !hasPreview && !extracting && !failed && !session.busy
+                                                && session.output.trim().length > 0
     readonly property bool canRetranslate: !sourceOnly && !hasPreview && inputText.trim().length > 0
                                            && inputText === submittedSource
                                            && (session.phase === TranslationSession.Cached
@@ -54,10 +71,10 @@ Item {
         }
         if (failed || !sourceOnly) return ""
         if (permissionHint) return I18n.t(permissionHint)
-        return extracting ? I18n.t("Text extracted") : transBtn.text
+        return extracting ? I18n.t("Text extracted") : ""
     }
 
-    signal settingClicked()
+    signal settingClicked(string focusTarget)
     signal screenshotRequested()
     signal sessionStarted()
     signal cancelPendingSelection()
@@ -72,11 +89,36 @@ Item {
     readonly property int desiredInputHeight: hasPreview ? 0 : inputCollapsed ? 38
         : Math.max(46, Math.min(sourceOnly ? setting.maxWindowHeight : 116,
                                 Math.ceil(inputArea.contentImplicitHeight) + 4))
-    readonly property int desiredResultHeight: sourceOnly ? 0 : failed ? 104
+    readonly property int desiredResultHeight: sourceOnly ? 0 : failed ? Math.max(96, Math.min(220, errorCard.implicitHeight + 20))
         : Math.max(54, Math.ceil(result.contentImplicitHeight)) + (incomplete ? incompleteBanner.height + 8 : 0)
     readonly property int desiredWindowHeight: Math.max(setting.minWindowHeight,
         Math.min(setting.maxWindowHeight, header.height + (hasPreview ? 0 : desiredInputHeight + 10)
                  + desiredResultHeight + footer.height))
+
+    function preconnect() {
+        session.preconnect()
+    }
+
+    function adjustFontScale(delta) {
+        const next = Math.round(Math.max(0.85, Math.min(1.45, fontScale + delta)) * 20) / 20
+        if (Math.abs(next - setting.fontScale) > 0.001) {
+            setting.fontScale = next
+            fontScaleSaveTimer.restart()
+        }
+    }
+
+    function resetFontScale() {
+        if (Math.abs(1.0 - setting.fontScale) > 0.001) {
+            setting.fontScale = 1.0
+            fontScaleSaveTimer.restart()
+        }
+    }
+
+    Timer {
+        id: fontScaleSaveTimer
+        interval: 400
+        onTriggered: setting.updateConfig()
+    }
 
     function setSource(text) {
         inputCollapsed = false
@@ -102,7 +144,34 @@ Item {
             return
         }
         setSource(text)
+        if (text.length > 280 || text.split("\n").length > 4) {
+            inputCollapsed = true
+        }
         session.translate(text, targetLanguage(text))
+    }
+
+    function reverseTranslate() {
+        const text = session.output.trim()
+        if (!text) return
+        if (langSelector.currentIndex !== 0) {
+            langSelector.currentIndex = 0
+            setting.targetLanguage = "__auto__"
+            setting.updateConfig()
+        }
+        setSource(text)
+        session.translate(text, targetLanguage(text))
+    }
+
+    function switchProvider(nextProvider) {
+        enginePopup.close()
+        if (setting.provider === nextProvider) return
+        setting.applyProviderConfig(nextProvider)
+        setting.updateConfig()
+        session.preconnect()
+        if ((!root.sourceOnly || root.hasPreview) && !root.extracting
+            && (root.hasPreview || root.inputText.trim().length > 0)) {
+            root.startTrans()
+        }
     }
 
     function normalizeTargetLanguage(lang) {
@@ -117,13 +186,12 @@ Item {
 
     function targetLanguage(text) {
         if (langSelector.currentIndex !== 0) return langSelector.currentText
-        if (!text) return I18n.isChinese ? "简体中文" : "English"
-        // Japanese Kana or Korean Hangul: translate into the UI's primary language
-        // (Chinese UI -> 简体中文, English UI -> English).
-        if (/[\u3040-\u30ff\uac00-\ud7af]/.test(text)) {
-            return I18n.isChinese ? "简体中文" : "English"
-        }
-        return /[\u3400-\u9fff\uf900-\ufaff]/.test(text) ? "English" : "简体中文"
+        return session.resolveAutoTextLanguage(text, I18n.isChinese ? "__auto_zh__" : "__auto_en__")
+    }
+
+    function screenshotTargetLanguage() {
+        if (langSelector.currentIndex !== 0) return langSelector.currentText
+        return I18n.isChinese ? "__auto_zh__" : "__auto_en__"
     }
 
     function closeScreenshotPreview() {
@@ -135,7 +203,7 @@ Item {
     }
 
     function openScreenshotPreview(pinMode) {
-        if (!root.hasPreview || !root.previewImageUrl) return
+        if (!root.hasCapturedImage || !root.previewImageUrl) return
         previewHoverTimer.stop()
         previewCloseTimer.stop()
         if (pinMode) previewPinned = true
@@ -148,7 +216,7 @@ Item {
     }
 
     function togglePinnedPreview() {
-        if (!root.hasPreview) return
+        if (!root.hasCapturedImage) return
         if (screenshotPreviewWindow.visible && previewPinned) {
             closeScreenshotPreview()
         } else {
@@ -159,15 +227,16 @@ Item {
     function dismissScreenshotPreview() {
         closeScreenshotPreview()
         session.preview = null
+        session.capturedImage = null
         inputArea.textedit.forceActiveFocus()
     }
 
     function syncPreviewHoverState() {
-        if (!root.hasPreview) {
+        if (!root.hasCapturedImage) {
             closeScreenshotPreview()
             return
         }
-        const pointerOnEither = previewAreaHover.hovered || screenshotPreviewWindow.hovered
+        const pointerOnEither = previewAreaHover.hovered || ocrPreviewHover.hovered || screenshotPreviewWindow.hovered
         if (pointerOnEither) {
             previewCloseTimer.stop()
             if (!screenshotPreviewWindow.visible && !screenshotHoverPreview.opened && !previewPinned) {
@@ -190,6 +259,10 @@ Item {
         }
         if (historyPopup.opened) {
             historyPopup.close()
+            dismissed = true
+        }
+        if (enginePopup.opened) {
+            enginePopup.close()
             dismissed = true
         }
         if (langSelector.popup.opened) {
@@ -218,7 +291,7 @@ Item {
 
     function startScreenshotTranslation(image) {
         inputCollapsed = false
-        session.screenshot(image, targetLanguage(""))
+        session.screenshot(image, screenshotTargetLanguage())
     }
 
     function startTextExtraction(image) {
@@ -245,8 +318,8 @@ Item {
 
     onCanCollapseInputChanged: if (!canCollapseInput) inputCollapsed = false
     onInputTextChanged: copyFeedback.stop()
-    onHasPreviewChanged: {
-        if (!hasPreview) {
+    onHasCapturedImageChanged: {
+        if (!hasCapturedImage) {
             closeScreenshotPreview()
             screenshotPreview.clear()
         }
@@ -278,6 +351,7 @@ Item {
         onStarted: {
             root.closeScreenshotPreview()
             historyPopup.close()
+            enginePopup.close()
             langSelector.popup.close()
             copyFeedback.stop()
             root.permissionHint = ""
@@ -288,6 +362,12 @@ Item {
             root.copyAll()
             inputArea.textedit.forceActiveFocus()
             inputArea.textedit.cursorPosition = 0
+        }
+        onRestored: entry => {
+            if (entry && entry.targetLanguage) {
+                const idx = langSelector.model.indexOf(root.normalizeTargetLanguage(entry.targetLanguage))
+                if (idx >= 0) langSelector.currentIndex = idx
+            }
         }
     }
 
@@ -310,6 +390,21 @@ Item {
         }
     }
     Shortcut {
+        sequences: ["Ctrl+=", "Ctrl++", "Meta+=", "Meta++"]
+        enabled: root.visible
+        onActivated: root.adjustFontScale(0.1)
+    }
+    Shortcut {
+        sequences: ["Ctrl+-", "Meta+-"]
+        enabled: root.visible
+        onActivated: root.adjustFontScale(-0.1)
+    }
+    Shortcut {
+        sequences: ["Ctrl+0", "Meta+0"]
+        enabled: root.visible
+        onActivated: root.resetFontScale()
+    }
+    Shortcut {
         sequences: [StandardKey.Copy]
         enabled: root.visible && !historyPopup.visible && !langSelector.popup.visible && root.copyText.length > 0
                  && !inputArea.textedit.selectedText && !result.textedit.selectedText
@@ -322,6 +417,15 @@ Item {
                  && typeof clipboard !== "undefined" && typeof clipboard.hasImage === "function"
                  && clipboard.hasImage()
         onActivated: root.startScreenshotTranslation(clipboard.image())
+    }
+
+    WheelHandler {
+        acceptedModifiers: Qt.ControlModifier
+        onWheel: function(event) {
+            if (event.angleDelta.y > 0) root.adjustFontScale(0.05)
+            else if (event.angleDelta.y < 0) root.adjustFontScale(-0.05)
+            event.accepted = true
+        }
     }
 
     AppBackground {
@@ -379,6 +483,19 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
             ToolIconButton {
+                id: ocrPreviewButton
+                visible: !root.hasPreview && root.hasCapturedImage
+                iconName: "image"
+                active: root.previewWindowOpen
+                text: I18n.t("Preview screenshot")
+                tooltipText: I18n.t("Preview screenshot")
+                onClicked: root.togglePinnedPreview()
+                HoverHandler {
+                    id: ocrPreviewHover
+                    onHoveredChanged: root.syncPreviewHoverState()
+                }
+            }
+            ToolIconButton {
                 id: screenshotButton
                 visible: !root.hasPreview || root.width >= 400
                 iconName: "screenshot"
@@ -392,7 +509,7 @@ Item {
                 id: historyButton
                 iconName: "history"
                 text: I18n.t("History")
-                tooltipText: I18n.t("Translation history")
+                tooltipText: I18n.t("Translation history") + (Qt.platform.os === "macos" ? " (⌘H)" : " (Ctrl+H)")
                 active: historyPopup.opened
                 onClicked: {
                     if (historyPopup.opened) historyPopup.close()
@@ -402,7 +519,50 @@ Item {
             ToolIconButton {
                 iconName: "settings"
                 text: I18n.t("Settings")
-                onClicked: root.settingClicked()
+                tooltipText: I18n.t("Settings") + (Qt.platform.os === "macos" ? " (⌘,)" : " (Ctrl+,)")
+                onClicked: root.settingClicked("")
+            }
+        }
+
+        // Crisp 1px bottom hairline matching SettingView.
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: ThemeColors.border
+        }
+
+        // Obsidian prism shimmer sweep while waiting for the first token / OCR.
+        Item {
+            id: shimmerTrack
+            visible: session.busy && session.output.length === 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 2
+            clip: true
+
+            Rectangle {
+                id: shimmerBeam
+                width: Math.max(96, parent.width * 0.42)
+                height: parent.height
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 0.35; color: ThemeColors.accent }
+                    GradientStop { position: 0.70; color: ThemeColors.accentPurple }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+                NumberAnimation on x {
+                    running: shimmerTrack.visible
+                    loops: Animation.Infinite
+                    from: -shimmerBeam.width
+                    to: shimmerTrack.width
+                    duration: 1150
+                    easing.type: Easing.InOutSine
+                }
             }
         }
     }
@@ -437,11 +597,66 @@ Item {
             horizontalPadding: 12
             verticalPadding: 10
             rightExtraPadding: 34 + (root.canCollapseInput ? 28 : 0) + (root.canClearInput ? 28 : 0)
-            fontPixelSize: root.sourceOnly ? 15 : 13
+            fontPixelSize: Math.round((root.sourceOnly ? 15 : 13) * root.fontScale)
             textColor: root.sourceOnly ? ThemeColors.foreground : ThemeColors.secondaryForeground
             placeholderText: session.phase === TranslationSession.Recognizing ? I18n.t("Recognizing text...")
                                                                             : I18n.t("Type or paste text to translate...")
             visible: !root.inputCollapsed
+        }
+
+        // First-run inline setup hint (kept inside the existing input box so
+        // it never inflates the compact startup window height).
+        Row {
+            id: onboardingHint
+            visible: !root.isConfigured && root.sourceOnly && root.inputText.length === 0
+                     && !root.extracting && !root.permissionHint && !root.inputCollapsed
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.bottomMargin: 8
+            spacing: 8
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, parent.width - setupChip.width - 8)
+                text: I18n.t("Configure an API key or local Ollama to start translating")
+                color: ThemeColors.subtleForeground
+                font.pixelSize: 12
+                elide: Text.ElideRight
+            }
+
+            Rectangle {
+                id: setupChip
+                height: 22
+                width: setupChipLabel.implicitWidth + 14
+                radius: 6
+                color: setupChipArea.containsMouse ? Qt.alpha(ThemeColors.accent, 0.22) : ThemeColors.accentSoft
+                border.width: 1
+                border.color: ThemeColors.accentBorder
+                Behavior on color { ColorAnimation { duration: 100 } }
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Open Settings")
+                Accessible.onPressAction: root.settingClicked(root.isOllamaActive ? "model" : "apiKey")
+
+                Text {
+                    id: setupChipLabel
+                    anchors.centerIn: parent
+                    text: I18n.t("Set up")
+                    color: ThemeColors.accentHover
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+
+                MouseArea {
+                    id: setupChipArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.settingClicked(root.isOllamaActive ? "model" : "apiKey")
+                }
+            }
         }
 
         Text {
@@ -627,7 +842,7 @@ Item {
             iconSize: 11
             iconName: "close"
             text: I18n.t("Clear input")
-            tooltipText: I18n.t("Clear input")
+            tooltipText: I18n.t("Clear input") + (Qt.platform.os === "macos" ? " (⌘L)" : " (Ctrl+L)")
             onClicked: root.clearInput()
         }
         ToolIconButton {
@@ -661,14 +876,14 @@ Item {
     Timer {
         id: previewHoverTimer
         interval: 180
-        onTriggered: if (previewAreaHover.hovered && root.hasPreview) root.openScreenshotPreview(false)
+        onTriggered: if ((previewAreaHover.hovered || ocrPreviewHover.hovered) && root.hasCapturedImage) root.openScreenshotPreview(false)
     }
 
     Timer {
         id: previewCloseTimer
         interval: 220
         onTriggered: {
-            if (!previewAreaHover.hovered && !screenshotPreviewWindow.hovered && !root.previewPinned) {
+            if (!previewAreaHover.hovered && !ocrPreviewHover.hovered && !screenshotPreviewWindow.hovered && !root.previewPinned) {
                 screenshotPreviewWindow.closePreview()
             }
         }
@@ -679,11 +894,17 @@ Item {
         hostWindow: root.Window.window
         imageSource: root.previewImageUrl
         naturalPixelSize: screenshotPreview.imageSize
-        sourceImage: session.preview
+        sourceImage: session.capturedImage
         pinned: root.previewPinned
+        canExtractText: root.hasPreview && ocrEngine.available
         onHoveredChanged: root.syncPreviewHoverState()
         onPinRequested: root.previewPinned = true
         onPinToggled: root.previewPinned = !root.previewPinned
+        onExtractRequested: {
+            const img = session.capturedImage
+            root.closeScreenshotPreview()
+            if (img) root.startTextExtraction(img)
+        }
         onDismissRequested: root.closeScreenshotPreview()
     }
 
@@ -764,47 +985,91 @@ Item {
             }
         }
 
-        // Subtle three-dot waiting indicator before the first streamed token arrives.
-        Row {
-            id: waitingDots
-            visible: session.phase === TranslationSession.Translating && session.output.length === 0
+        // Structured Obsidian glass error card (keeps details selectable).
+        Rectangle {
+            id: errorCard
+            visible: root.failed
             anchors.left: parent.left
-            anchors.leftMargin: 18
+            anchors.right: parent.right
             anchors.top: parent.top
-            anchors.topMargin: 18
-            spacing: 6
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.topMargin: 10
+            implicitHeight: errorRow.implicitHeight + 22
+            height: Math.min(parent.height - 16, implicitHeight)
+            radius: 10
+            color: ThemeColors.errorBg
+            border.width: 1
+            border.color: ThemeColors.errorBorder
 
-            Repeater {
-                model: 3
-                delegate: Rectangle {
-                    required property int index
-                    width: 5; height: 5; radius: 2.5
-                    color: ThemeColors.accent
-                    opacity: 0.25
-                    SequentialAnimation on opacity {
-                        running: waitingDots.visible
-                        loops: Animation.Infinite
-                        PauseAnimation { duration: index * 150 }
-                        NumberAnimation { to: 0.95; duration: 360; easing.type: Easing.InOutSine }
-                        NumberAnimation { to: 0.25; duration: 360; easing.type: Easing.InOutSine }
-                        PauseAnimation { duration: (2 - index) * 150 }
-                    }
+            Row {
+                id: errorRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 11
+                spacing: 9
+
+                VectorIcon {
+                    width: 15
+                    height: 15
+                    y: 2
+                    name: "alert"
+                    color: ThemeColors.error
+                }
+
+                TextEdit {
+                    id: errorDetailText
+                    width: Math.max(0, parent.width - 24)
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                    color: ThemeColors.error
+                    selectionColor: Qt.alpha(ThemeColors.error, 0.28)
+                    selectedTextColor: ThemeColors.foreground
+                    font.pixelSize: Math.round(13 * root.fontScale)
+                    text: root.failed ? root.localizeError(session.rawError) : ""
                 }
             }
         }
 
         GTextEdit {
             id: result
+            visible: !root.failed
             onCopyWithoutSelection: root.copyAll()
             anchors.fill: parent
             anchors.topMargin: root.incomplete ? incompleteBanner.height + 8 : 0
-            autoScroll: !root.failed
+            autoScroll: true
             readOnly: true
-            fontPixelSize: root.failed ? 13 : 15
+            fontPixelSize: Math.round(15 * root.fontScale)
             horizontalPadding: 18
             verticalPadding: 12
-            textColor: root.failed ? ThemeColors.error : ThemeColors.foreground
-            text: root.failed ? root.localizeError(session.rawError) : session.output
+            textColor: ThemeColors.foreground
+            text: session.output
+        }
+
+        // Subtle Obsidian edge fades when long translations scroll.
+        Rectangle {
+            visible: !root.failed && result.canScrollUp
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: result.top
+            height: 14
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.alpha(ThemeColors.background, 0.82) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        Rectangle {
+            visible: !root.failed && result.canScrollDown
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 14
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 1.0; color: Qt.alpha(ThemeColors.background, 0.82) }
+            }
         }
     }
 
@@ -832,8 +1097,225 @@ Item {
                 NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutSine }
             }
         }
+        // Low-key engine quick-switcher pill shown when no transient status occupies the footer.
+        Rectangle {
+            id: enginePill
+            visible: root.statusText.length === 0
+            anchors.left: parent.left
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            height: 24
+            width: Math.min(Math.max(0, footerActions.x - 20), enginePillRow.implicitWidth + 16)
+            radius: 12
+            color: enginePopup.opened ? ThemeColors.controlDown
+                 : (enginePillArea.containsMouse ? ThemeColors.controlHover : "transparent")
+            border.width: enginePopup.opened || enginePillArea.containsMouse ? 1 : 0
+            border.color: enginePopup.opened ? ThemeColors.borderActive : ThemeColors.borderStrong
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Accessible.role: Accessible.Button
+            Accessible.name: root.activeModelLabel
+            Accessible.onPressAction: enginePillArea.clicked(null)
+
+            Row {
+                id: enginePillRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Rectangle {
+                    width: 6; height: 6; radius: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: !root.isConfigured ? ThemeColors.warningText
+                         : (root.isOllamaActive ? ThemeColors.accentPurple : ThemeColors.accent)
+                }
+
+                Text {
+                    width: Math.max(0, parent.width - 12)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.activeModelLabel
+                    color: enginePillArea.containsMouse || enginePopup.opened
+                           ? ThemeColors.secondaryForeground : ThemeColors.subtleForeground
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+            }
+
+            MouseArea {
+                id: enginePillArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (enginePopup.opened) enginePopup.close()
+                    else if (Date.now() - enginePopup.closedAt > 250) enginePopup.open()
+                }
+            }
+        }
+
+        // Minimal Cloud <-> Ollama switcher popover.
+        Popup {
+            id: enginePopup
+            property double closedAt: 0
+            x: 12
+            y: -implicitHeight - 6
+            width: Math.min(248, root.width - 24)
+            padding: 6
+            modal: false
+            dim: false
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+            onClosed: closedAt = Date.now()
+
+            background: Rectangle {
+                radius: 10
+                color: ThemeColors.surfaceElevated
+                border.width: 1
+                border.color: ThemeColors.popupBorder
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: parent.radius
+                    anchors.rightMargin: parent.radius
+                    height: 1
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "transparent" }
+                        GradientStop { position: 0.18; color: ThemeColors.glassGlint }
+                        GradientStop { position: 0.72; color: ThemeColors.hairline }
+                        GradientStop { position: 1; color: "transparent" }
+                    }
+                }
+            }
+
+            contentItem: Column {
+                spacing: 3
+
+                Repeater {
+                    model: [
+                        { id: "openai", title: I18n.t("OpenAI / Compatible API"),
+                          sub: setting.openaiModel.trim() || setting.defaultOpenAiModel,
+                          dot: ThemeColors.accent },
+                        { id: "ollama", title: I18n.t("Ollama (Local)"),
+                          sub: setting.ollamaModel.trim() || I18n.t("NO MODEL"),
+                          dot: ThemeColors.accentPurple }
+                    ]
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool selected: setting.provider === modelData.id
+                        width: enginePopup.width - 12
+                        height: 40
+                        radius: 7
+                        color: engineOptArea.containsMouse ? ThemeColors.rowHighlightColor
+                             : (selected ? ThemeColors.chipBg : "transparent")
+
+                        Row {
+                            anchors.fill: parent
+                            anchors.leftMargin: 9
+                            anchors.rightMargin: 9
+                            spacing: 8
+
+                            Rectangle {
+                                width: 6; height: 6; radius: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: modelData.dot
+                                opacity: selected ? 1.0 : 0.45
+                            }
+
+                            Column {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.max(0, parent.width - 30)
+                                spacing: 1
+
+                                Text {
+                                    width: parent.width
+                                    text: modelData.title
+                                    color: selected ? ThemeColors.foreground : ThemeColors.secondaryForeground
+                                    font.pixelSize: 12
+                                    font.weight: selected ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    width: parent.width
+                                    text: modelData.sub
+                                    color: ThemeColors.subtleForeground
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            VectorIcon {
+                                visible: selected
+                                width: 12; height: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "check"
+                                color: ThemeColors.accent
+                            }
+                        }
+
+                        MouseArea {
+                            id: engineOptArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.switchProvider(modelData.id)
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: enginePopup.width - 12
+                    height: 1
+                    color: ThemeColors.hairline
+                }
+
+                Rectangle {
+                    width: enginePopup.width - 12
+                    height: 30
+                    radius: 7
+                    color: engineSettingsArea.containsMouse ? ThemeColors.rowHighlightColor : "transparent"
+
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.leftMargin: 9
+                        spacing: 7
+
+                        VectorIcon {
+                            width: 12; height: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "settings"
+                            color: ThemeColors.mutedForeground
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: I18n.t("Open Settings")
+                            color: ThemeColors.secondaryForeground
+                            font.pixelSize: 12
+                        }
+                    }
+
+                    MouseArea {
+                        id: engineSettingsArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            enginePopup.close()
+                            root.settingClicked("")
+                        }
+                    }
+                }
+            }
+        }
+
         Text {
             id: statusLabel
+            visible: root.statusText.length > 0
             anchors.left: parent.left
             anchors.leftMargin: dot.visible ? 30 : 17
             anchors.right: footerActions.left
@@ -864,7 +1346,7 @@ Item {
                 Behavior on color { ColorAnimation { duration: 100 } }
                 Accessible.role: Accessible.Button
                 Accessible.name: I18n.t("Open Settings")
-                Accessible.onPressAction: root.settingClicked()
+                Accessible.onPressAction: root.settingClicked(root.errorFocusTarget)
 
                 Row {
                     id: openSettingsRow
@@ -887,7 +1369,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.settingClicked()
+                    onClicked: root.settingClicked(root.errorFocusTarget)
                 }
             }
 
@@ -932,6 +1414,17 @@ Item {
                 }
             }
 
+            ToolIconButton {
+                id: reverseTranslateBtn
+                visible: root.canReverseTranslate
+                width: 25; height: 25
+                iconSize: 13
+                iconName: "swap"
+                text: I18n.t("Reverse translate")
+                tooltipText: I18n.t("Use translation as source")
+                onClicked: root.reverseTranslate()
+            }
+
             Rectangle {
                 id: copyButton
                 visible: root.copyText.length > 0
@@ -969,6 +1462,58 @@ Item {
                     onClicked: root.copyAll()
                 }
                 Timer { id: copyFeedback; interval: 1500 }
+            }
+        }
+    }
+
+    // Drag & drop local image files or text directly onto the translator window.
+    DropArea {
+        id: dropArea
+        anchors.fill: parent
+        z: 30
+        onEntered: function(drag) {
+            drag.accepted = drag.hasUrls || drag.hasText
+        }
+        onDropped: function(drop) {
+            if (drop.hasUrls && drop.urls.length > 0) {
+                for (var i = 0; i < drop.urls.length; ++i) {
+                    const img = screenshotPreview.loadImageFile(drop.urls[i])
+                    if (img && img.width >= 8 && img.height >= 8) {
+                        root.startScreenshotTranslation(img)
+                        return
+                    }
+                }
+            }
+            if (drop.hasText && drop.text.trim().length > 0) {
+                root.translateSelection(drop.text)
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 8
+            visible: dropArea.containsDrag
+            radius: 12
+            color: Qt.alpha(ThemeColors.surfaceElevated, 0.88)
+            border.width: 1.5
+            border.color: ThemeColors.accentBorder
+
+            Row {
+                anchors.centerIn: parent
+                spacing: 8
+                VectorIcon {
+                    width: 18; height: 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "image"
+                    color: ThemeColors.accent
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: I18n.t("Drop image or text to translate")
+                    color: ThemeColors.foreground
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
             }
         }
     }

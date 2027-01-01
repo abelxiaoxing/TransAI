@@ -139,6 +139,22 @@ ComboBox {
             radius: 10
             border.width: 1
             border.color: ThemeColors.popupBorder
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: parent.radius
+                anchors.rightMargin: parent.radius
+                height: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: "transparent" }
+                    GradientStop { position: 0.18; color: ThemeColors.glassGlint }
+                    GradientStop { position: 0.72; color: ThemeColors.hairline }
+                    GradientStop { position: 1; color: "transparent" }
+                }
+            }
         }
     }
 }

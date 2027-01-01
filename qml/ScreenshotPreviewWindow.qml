@@ -14,6 +14,7 @@ Window {
     property size naturalPixelSize: Qt.size(0, 0)
     property var sourceImage: null
     property bool pinned: false
+    property bool canExtractText: false
     property bool manuallyMoved: false
     property real zoom: 1.0
     property real panX: 0
@@ -23,6 +24,7 @@ Window {
 
     signal pinRequested()
     signal pinToggled()
+    signal extractRequested()
     signal dismissRequested()
 
     visible: false
@@ -115,6 +117,23 @@ Window {
         border.width: windowDismiss.usesNativeBorder ? 0 : 1
         border.color: ThemeColors.popupBorder
         clip: true
+
+        Rectangle {
+            z: 5
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: parent.radius
+            anchors.rightMargin: parent.radius
+            height: 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.18; color: ThemeColors.glassGlint }
+                GradientStop { position: 0.72; color: ThemeColors.hairline }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
 
         NumberAnimation {
             id: fadeIn
@@ -309,6 +328,18 @@ Window {
                             border.color: ThemeColors.tooltipBorder
                         }
                     }
+                }
+
+                ToolIconButton {
+                    id: extractTextBtn
+                    visible: previewWindow.canExtractText && previewWindow.sourceImage !== null
+                    width: 24; height: 24
+                    iconSize: 13
+                    iconName: "text"
+                    iconColor: ThemeColors.secondaryForeground
+                    text: I18n.t("Extract text (OCR)")
+                    tooltipText: text
+                    onClicked: previewWindow.extractRequested()
                 }
 
                 ToolIconButton {
