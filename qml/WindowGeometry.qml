@@ -11,6 +11,7 @@ Item {
     required property bool inSettings
     required property bool resizing
     required property bool prompting
+    property bool historyOpen: false
     property bool initialized: false
     property bool manualHeight: false
     property rect savedTranslation: Qt.rect(0, 0, 0, 0)
@@ -18,6 +19,7 @@ Item {
     property rect origin: Qt.rect(0, 0, 0, 0)
     property real progress: 0
     property int promptHeight: 0
+    property int historySavedHeight: 0
     property bool newSession: false
     property bool fitPending: false
 
@@ -80,7 +82,7 @@ Item {
     }
 
     function fitSoon() {
-        if (!initialized || inSettings || prompting || resizing || manualHeight) return
+        if (!initialized || inSettings || prompting || historyOpen || resizing || manualHeight) return
         fitPending = true
         if (!motion.running && !fitTimer.running) fitTimer.start()
     }
@@ -93,7 +95,7 @@ Item {
         id: fitTimer
         interval: 45
         onTriggered: {
-            if (inSettings || prompting || resizing || manualHeight || motion.running) return
+            if (inSettings || prompting || historyOpen || resizing || manualHeight || motion.running) return
             fitPending = false
             const height = geometry.fittedHeight()
             const width = setting.windowWidth || (translator.screenshotTranslation ? 480 : setting.defaultWindowWidth)
@@ -113,6 +115,25 @@ Item {
         } else {
             resizeTo(host.width, promptHeight, false)
             fitSoon()
+        }
+    }
+    onHistoryOpenChanged: {
+        if (!initialized || inSettings || prompting) return
+        if (historyOpen) {
+            const currentH = motion.running ? target.height : host.height
+            const area = windowDismiss.availableGeometry(host)
+            const desiredH = Math.min(380, Math.round(area.height * 0.7))
+            if (currentH < desiredH) {
+                historySavedHeight = currentH
+                resizeTo(host.width, desiredH, true)
+            } else {
+                historySavedHeight = 0
+            }
+        } else if (historySavedHeight > 0) {
+            const restoreH = historySavedHeight
+            historySavedHeight = 0
+            if (manualHeight) resizeTo(host.width, restoreH, true)
+            else fitSoon()
         }
     }
     function interrupt() {

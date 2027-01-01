@@ -60,6 +60,7 @@ Window {
         inSettings: pageStack.currentIndex === 1
         resizing: mainWindow.manualResizeEdges !== 0 || windowDismiss.systemSizing
         prompting: updateOverlay.shown
+        historyOpen: appView.historyOpen
     }
 
     function openSettings() {
@@ -531,6 +532,8 @@ Window {
             if (event.key === Qt.Key_Escape) {
                 if (updateOverlay.shown) {
                     updateOverlay.dismiss()
+                } else if (!sizing.inSettings && appView.dismissPopups()) {
+                    // Close open in-window popups first.
                 } else {
                     closeWindowAnimation.start()
                 }

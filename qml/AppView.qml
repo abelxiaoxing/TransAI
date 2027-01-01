@@ -19,6 +19,7 @@ Item {
     readonly property bool failed: session.phase === TranslationSession.Failed
     readonly property bool incomplete: session.phase === TranslationSession.Incomplete
     readonly property bool hasPreview: session.preview !== null
+    readonly property bool historyOpen: historyPopup.opened
     readonly property bool sourceOnly: !failed && !incomplete && !session.output && !hasPreview
                                        && session.phase !== TranslationSession.Translating
     readonly property bool canCollapseInput: !sourceOnly && !hasPreview && inputArea.lineCount > 2
@@ -89,6 +90,19 @@ Item {
         return /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/.test(text) ? "English" : "简体中文"
     }
 
+    function dismissPopups() {
+        var dismissed = false
+        if (historyPopup.opened) {
+            historyPopup.close()
+            dismissed = true
+        }
+        if (langSelector.popup.opened) {
+            langSelector.popup.close()
+            dismissed = true
+        }
+        return dismissed
+    }
+
     function startTrans() {
         if (hasPreview) {
             startScreenshotTranslation(session.preview)
@@ -150,6 +164,14 @@ Item {
         sequences: ["Ctrl+Return", "Meta+Return", "Ctrl+Enter", "Meta+Enter"]
         enabled: root.visible && !session.busy && transBtn.enabled
         onActivated: root.startTrans()
+    }
+    Shortcut {
+        sequences: ["Ctrl+H", "Meta+H"]
+        enabled: root.visible
+        onActivated: {
+            if (historyPopup.opened) historyPopup.close()
+            else historyPopup.open()
+        }
     }
     Shortcut {
         sequences: [StandardKey.Copy]
