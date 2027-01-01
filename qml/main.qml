@@ -85,6 +85,20 @@ Window {
         // Standalone SettingsWindow stays independent of the translator window.
     }
 
+    function quitApplication(stopCommandServer) {
+        if (!setting.followCursor && mainWindow.visible) {
+            sizing.savePosition()
+        }
+        sizing.flush()
+        settingsWindow.allowClose = true
+        settingsWindow.flushPendingSave()
+        settingsWindow.hide()
+        if (stopCommandServer) {
+            appCommandServer.stop()
+        }
+        Qt.quit()
+    }
+
     function showMainWindow() {
         closeWindowAnimation.stop()
         const wasHidden = !mainWindow.visible
@@ -372,11 +386,7 @@ Window {
             }
         }
         function onReadyToRestartForUpdate() {
-            sizing.flush()
-            settingsWindow.flushPendingSave()
-            settingsWindow.hide()
-            appCommandServer.stop()
-            Qt.quit()
+            mainWindow.quitApplication(true)
         }
     }
 
@@ -631,15 +641,7 @@ Window {
                     mainWindow.openSettingsAt("")
                     if (mainWindow.hasUpdateService) updateService.checkForUpdates(false)
                 }
-                onQuitRequested: {
-                    if (!setting.followCursor && mainWindow.visible) {
-                        sizing.savePosition()
-                    }
-                    sizing.flush()
-                    settingsWindow.flushPendingSave()
-                    settingsWindow.hide()
-                    Qt.quit()
-                }
+                onQuitRequested: mainWindow.quitApplication(false)
             }
         }
 

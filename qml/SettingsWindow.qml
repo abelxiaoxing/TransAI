@@ -17,6 +17,7 @@ Window {
     property alias hotkeys: settingView.hotkeys
     property bool nativeGlass: false
     property bool initializedGeometry: false
+    property bool allowClose: false
     property bool isDraggingWindow: false
     property bool usingSystemMove: false
     property bool usingSystemResize: false
@@ -158,6 +159,11 @@ Window {
     }
 
     onClosing: function(close) {
+        if (allowClose) {
+            flushPendingSave()
+            close.accepted = true
+            return
+        }
         // Hide instead of destroying so reopening is instant and never exits the tray app.
         close.accepted = false
         closeSettings()

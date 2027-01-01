@@ -863,12 +863,16 @@ bool UpdateService::launchPlatformUpdater(const QString& packagePath, QString* e
             "goto wait_loop\r\n"
             ":run_setup\r\n"
             "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
-            "$p = Start-Process -FilePath $env:PKG -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/SP-',('/DIR=' + [char]34 + $env:DST + [char]34) -Verb RunAs -Wait -PassThru; "
-            "exit $p.ExitCode\"\r\n"
-            "if errorlevel 1 exit /b 1\r\n"
-            "start \"\" \"%DST%\\TransAI.exe\"\r\n"
+            "try { "
+            "$p = Start-Process -FilePath $env:PKG -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/SP-',('/DIR=' + [char]34 + $env:DST + [char]34) -Verb RunAs -Wait -PassThru -ErrorAction Stop; "
+            "if ($null -eq $p) { exit 1 }; "
+            "exit $p.ExitCode "
+            "} catch { exit 1 }\"\r\n"
+            "set \"RC=%errorlevel%\"\r\n"
             "del /f /q \"%PKG%\" >nul 2>&1\r\n"
-            "del /f /q \"%~f0\" >nul 2>&1\r\n")
+            "if \"%RC%\"==\"0\" start \"\" \"%DST%\\TransAI.exe\"\r\n"
+            "del /f /q \"%~f0\" >nul 2>&1\r\n"
+            "exit /b %RC%\r\n")
             .arg(QString::number(pid),
                  escapeCmdPath(installerPath),
                  escapeCmdPath(targetDir));

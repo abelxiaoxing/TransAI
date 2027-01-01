@@ -1,3 +1,4 @@
+#include <QCloseEvent>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -62,6 +63,8 @@ public:
     QImage copiedImage;
     QImage clipboardImage;
     QMap<QString, QString> bindings;
+    bool commandServerStopped = false;
+    Q_INVOKABLE void stop() { commandServerStopped = true; }
     Q_INVOKABLE void setText(const QString& text) { copied = text; }
     Q_INVOKABLE void setImage(const QImage& img) { copiedImage = img; }
     Q_INVOKABLE bool hasImage() const { return !clipboardImage.isNull(); }
@@ -944,6 +947,47 @@ private slots:
         QTest::keyClick(settingsWin, Qt::Key_Escape);
         QTRY_VERIFY(!settingsWin->isVisible());
         QVERIFY(window->isVisible());
+    }
+
+    void updateRestartQuitsEvenAfterOpeningSettingsWindow() {
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* ctx = qmlContext(window);
+        auto* settingsWin = qobject_cast<QQuickWindow*>(ctx->objectForName("settingsWindow"));
+        QVERIFY(settingsWin);
+
+        // Open Settings so its native window handle is realized, then verify
+        // a normal close hides Settings instead of closing/exiting.
+        QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
+        QTRY_VERIFY(settingsWin->isVisible());
+        {
+            QCloseEvent normalClose;
+            QCoreApplication::sendEvent(settingsWin, &normalClose);
+            QVERIFY(!normalClose.isAccepted());
+            QTRY_VERIFY(!settingsWin->isVisible());
+        }
+
+        // Trigger the self-update restart signal: it must release the single-instance
+        // server, allow SettingsWindow to accept QCloseEvent (so Qt.quit() is not
+        // vetoed by tryCloseAllWindows()), and emit QQmlEngine::quit().
+        QSignalSpy quitSpy(page.view.engine(), &QQmlEngine::quit);
+        emit page.updateService.readyToRestartForUpdate();
+        QCOMPARE(quitSpy.count(), 1);
+        QVERIFY(page.clipboard.commandServerStopped);
+        {
+            QCloseEvent quitClose;
+            QCoreApplication::sendEvent(settingsWin, &quitClose);
+            QVERIFY(quitClose.isAccepted());
+        }
     }
 
     void screenshotAdvancedCollapseRestoresExactCardHeight() {
