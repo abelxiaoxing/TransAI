@@ -60,9 +60,12 @@ public:
     bool capturing() const { return false; }
     QString copied;
     QImage copiedImage;
+    QImage clipboardImage;
     QMap<QString, QString> bindings;
     Q_INVOKABLE void setText(const QString& text) { copied = text; }
     Q_INVOKABLE void setImage(const QImage& img) { copiedImage = img; }
+    Q_INVOKABLE bool hasImage() const { return !clipboardImage.isNull(); }
+    Q_INVOKABLE QImage image() const { return clipboardImage; }
     Q_INVOKABLE bool registerShortcut(const QString& action, const QString& chord) {
         bindings.insert(action, chord);
         return true;
@@ -826,6 +829,25 @@ private slots:
         QVERIFY2(popupBottom <= Setting::kMinWindowHeight,
                  qPrintable(QStringLiteral("popup bottom %1 exceeds min window height %2")
                                 .arg(popupBottom).arg(Setting::kMinWindowHeight)));
+    }
+
+    void clipboardImagePasteTriggersScreenshotTranslation() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("pasted image result");
+        Page page;
+        page.openTranslator(server);
+        page.view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&page.view));
+
+        QImage img(40, 30, QImage::Format_RGB32);
+        img.fill(Qt::darkGreen);
+        page.clipboard.clipboardImage = img;
+
+        QTest::keyClick(&page.view, Qt::Key_V, Qt::ControlModifier);
+        QTRY_VERIFY(page.text("pasted image result"));
+        QCOMPARE(server.receivedBodies.size(), 1);
+        QVERIFY(server.receivedBodies.first().contains("data:image/jpeg;base64,"));
     }
 };
 

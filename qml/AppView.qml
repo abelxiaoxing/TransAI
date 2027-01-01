@@ -271,6 +271,14 @@ Item {
                  && !inputArea.textedit.selectedText && !result.textedit.selectedText
         onActivated: root.copyAll()
     }
+    Shortcut {
+        sequences: [StandardKey.Paste]
+        enabled: root.visible && !historyPopup.visible && !langSelector.popup.visible
+                 && !inputArea.textedit.activeFocus
+                 && typeof clipboard !== "undefined" && typeof clipboard.hasImage === "function"
+                 && clipboard.hasImage()
+        onActivated: root.startScreenshotTranslation(clipboard.image())
+    }
 
     AppBackground {
         cornerRadius: root.cornerRadius
@@ -363,6 +371,7 @@ Item {
         GTextEdit {
             id: inputArea
             onCopyWithoutSelection: root.copyAll()
+            onImagePasted: image => root.startScreenshotTranslation(image)
             anchors.fill: parent
             anchors.margins: 2
             textedit.focus: true
