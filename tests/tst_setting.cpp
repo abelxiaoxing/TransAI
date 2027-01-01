@@ -641,6 +641,9 @@ void TestSetting::followCursorAndDefaultShortcutsRoundTrip()
     {
         Setting setting;
         QVERIFY(!setting.followCursor());
+        QCOMPARE(setting.defaultShortCut(), QStringLiteral("Alt+E"));
+        QCOMPARE(setting.defaultScreenshotShortCut(), QStringLiteral("Alt+D"));
+        QCOMPARE(setting.defaultExtractTextShortCut(), QStringLiteral("Alt+F"));
         setting.followCursor(true);
         setting.updateConfig();
     }

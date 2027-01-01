@@ -227,9 +227,9 @@ void Setting::loadShortcuts(const QJsonObject& obj)
         }
         return fallback;
     };
-    _shortCut = shortcut(kShortCutKey, QStringLiteral("Alt+E"));
-    _screenshotShortCut = shortcut(kScreenshotShortCutKey, QStringLiteral("Alt+D"));
-    _extractTextShortCut = shortcut(kExtractTextShortCutKey, QStringLiteral("Alt+F"));
+    _shortCut = shortcut(kShortCutKey, defaultShortCut());
+    _screenshotShortCut = shortcut(kScreenshotShortCutKey, defaultScreenshotShortCut());
+    _extractTextShortCut = shortcut(kExtractTextShortCutKey, defaultExtractTextShortCut());
 }
 
 bool Setting::loadConfig()

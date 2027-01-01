@@ -95,6 +95,9 @@ class Setting : public QObject
     Q_PROPERTY(QString defaultOpenAiApiServer READ defaultOpenAiApiServer CONSTANT)
     Q_PROPERTY(QString defaultOllamaApiServer READ defaultOllamaApiServer CONSTANT)
     Q_PROPERTY(QString defaultOpenAiModel READ defaultOpenAiModel CONSTANT)
+    Q_PROPERTY(QString defaultShortCut READ defaultShortCut CONSTANT)
+    Q_PROPERTY(QString defaultScreenshotShortCut READ defaultScreenshotShortCut CONSTANT)
+    Q_PROPERTY(QString defaultExtractTextShortCut READ defaultExtractTextShortCut CONSTANT)
 
     // Window geometry: single source of truth shared with main.qml (the window
     // sizes itself from these and loadConfig() clamps persisted values to the
@@ -165,6 +168,9 @@ public:
     QString defaultOpenAiApiServer() const { return ProviderDefaults::openAiApiServer(); }
     QString defaultOllamaApiServer() const { return ProviderDefaults::ollamaApiServer(); }
     QString defaultOpenAiModel() const { return ProviderDefaults::openAiDefaultModel(); }
+    QString defaultShortCut() const { return QStringLiteral("Alt+E"); }
+    QString defaultScreenshotShortCut() const { return QStringLiteral("Alt+D"); }
+    QString defaultExtractTextShortCut() const { return QStringLiteral("Alt+F"); }
 
     // Shared plausibility check for API keys (mirrors the server-side check
     // in TranslationService/ModelDiscoveryService, for use before calls).

@@ -11,11 +11,37 @@ SectionCard {
     signal edited()
 
     readonly property var actions: [
-        { command: "translate-selection", key: "shortCut" },
-        { command: "translate-screenshot", key: "screenshotShortCut" },
-        { command: "extract-text", key: "extractTextShortCut" }
+        { command: "translate-selection", key: "shortCut", fallbackKey: "defaultShortCut" },
+        { command: "translate-screenshot", key: "screenshotShortCut", fallbackKey: "defaultScreenshotShortCut" },
+        { command: "extract-text", key: "extractTextShortCut", fallbackKey: "defaultExtractTextShortCut" }
     ]
     readonly property var labels: [I18n.t("SELECTION"), I18n.t("SCREENSHOT"), I18n.t("EXTRACT TEXT")]
+    readonly property bool isCustomized: setting.shortCut !== setting.defaultShortCut
+        || setting.screenshotShortCut !== setting.defaultScreenshotShortCut
+        || setting.extractTextShortCut !== setting.defaultExtractTextShortCut
+
+    function restoreDefaults() {
+        releaseFocus()
+        if (hotkeysSupported && shortcutRegistrar) {
+            for (let i = 0; i < actions.length; ++i) {
+                shortcutRegistrar.setShortcut(actions[i].command, "")
+            }
+        }
+        for (let i = 0; i < rows.count; ++i) {
+            const recorder = rows.itemAt(i).recorder
+            const chord = setting[actions[i].fallbackKey]
+            recorder.errorText = ""
+            if (hotkeysSupported && shortcutRegistrar && !shortcutRegistrar.setShortcut(recorder.actionId, chord)) {
+                recorder.errorText = shortcutRegistrar.lastError
+                recorder.shortcut = ""
+                setting[actions[i].key] = ""
+            } else {
+                recorder.shortcut = chord
+                setting[actions[i].key] = chord
+            }
+        }
+        section.edited()
+    }
 
     function load(registerActions) {
         for (let i = 0; i < rows.count; ++i) {
@@ -113,6 +139,55 @@ SectionCard {
                         Timer { id: feedback; interval: 1500 }
                     }
                 }
+            }
+        }
+    }
+
+    Item {
+        width: parent.width
+        height: visible ? 28 : 0
+        visible: section.hotkeysSupported && section.isCustomized
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.leftMargin: section.fieldColumnX
+            anchors.verticalCenter: parent.verticalCenter
+            height: 26
+            width: restoreRow.implicitWidth + 18
+            radius: 7
+            color: restoreArea.pressed ? ThemeColors.surfacePressed
+                 : (restoreArea.containsMouse ? ThemeColors.surfaceHover : ThemeColors.chipBg)
+            border.width: 1
+            border.color: restoreArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Accessible.role: Accessible.Button
+            Accessible.name: I18n.t("Restore defaults")
+            Accessible.onPressAction: section.restoreDefaults()
+
+            Row {
+                id: restoreRow
+                anchors.centerIn: parent
+                spacing: 5
+                VectorIcon {
+                    width: 12; height: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: "refresh"
+                    color: restoreArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
+                }
+                Text {
+                    text: I18n.t("Restore defaults")
+                    color: restoreArea.containsMouse ? ThemeColors.foreground : ThemeColors.secondaryForeground
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+            }
+
+            MouseArea {
+                id: restoreArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: section.restoreDefaults()
             }
         }
     }

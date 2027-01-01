@@ -72,6 +72,7 @@ QtObject {
         // AI provider card
         "AI Provider": "AI 服务",
         "PROVIDER": "服务商",
+        "PRESETS": "常用预设",
         "OpenAI / Compatible API": "OpenAI / 兼容 API",
         "Ollama (Local)": "Ollama（本地）",
         "API SERVER": "API 地址",
@@ -105,6 +106,7 @@ QtObject {
         "Unavailable on this platform": "当前平台不可用",
         "Press keys…": "请按下快捷键…",
         "Esc to cancel": "按 Esc 取消",
+        "Restore defaults": "恢复默认快捷键",
         "Couldn't register '%1'. It may be reserved by the system or another app.": "无法注册“%1”。该快捷键可能已被系统或其他应用占用。",
         // Fixed reasons GlobalShortcutManager reports when a chord is already
         // taken (one hotkey = one action).
@@ -126,6 +128,7 @@ QtObject {
         "Advanced": "高级",
         "MAX IMAGE WIDTH": "图片最大宽度",
         "JPEG QUALITY": "JPEG 质量",
+        "Enter a value between %1 and %2": "请输入 %1 到 %2 之间的整数",
 
         // Main view
         "Quick Translate": "快速翻译",

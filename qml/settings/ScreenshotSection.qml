@@ -181,27 +181,54 @@ SectionCard {
         SettingsRow {
             label: I18n.t("MAX IMAGE WIDTH")
 
-            TextField {
-                id: maxWidthInput
-                width: 120
-                height: section.controlHeight
-                color: ThemeColors.foreground
-                selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
-                selectedTextColor: ThemeColors.foreground
-                font.pixelSize: section.fontSizeNormal
-                leftPadding: 11
-                rightPadding: 11
-                verticalAlignment: TextInput.AlignVCenter
-                validator: IntValidator { bottom: 512; top: 8192 }
-                onTextChanged: section.edited()
+            Column {
+                width: parent.width
+                spacing: 4
 
-                background: Rectangle {
-                    color: maxWidthInput.activeFocus ? ThemeColors.fieldColorFocus : ThemeColors.fieldColor
-                    radius: section.controlRadius
-                    border.width: 1
-                    border.color: maxWidthInput.activeFocus ? ThemeColors.borderActive
-                                : (maxWidthInput.hovered ? ThemeColors.borderStrong : ThemeColors.border)
-                    Behavior on color { ColorAnimation { duration: 120 } }
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    TextField {
+                        id: maxWidthInput
+                        width: 110
+                        height: section.controlHeight
+                        color: ThemeColors.foreground
+                        selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
+                        selectedTextColor: ThemeColors.foreground
+                        font.pixelSize: section.fontSizeNormal
+                        leftPadding: 11
+                        rightPadding: 11
+                        verticalAlignment: TextInput.AlignVCenter
+                        validator: IntValidator { bottom: 512; top: 8192 }
+                        onTextChanged: section.edited()
+
+                        background: Rectangle {
+                            color: maxWidthInput.activeFocus ? ThemeColors.fieldColorFocus : ThemeColors.fieldColor
+                            radius: section.controlRadius
+                            border.width: 1
+                            border.color: !maxWidthInput.acceptableInput ? ThemeColors.error
+                                        : (maxWidthInput.activeFocus ? ThemeColors.borderActive
+                                           : (maxWidthInput.hovered ? ThemeColors.borderStrong : ThemeColors.border))
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "px · 512–8192"
+                        color: ThemeColors.subtleForeground
+                        font.pixelSize: section.fontSizeHint
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: !maxWidthInput.acceptableInput
+                    text: I18n.t("Enter a value between %1 and %2", 512, 8192)
+                    color: ThemeColors.error
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
                 }
             }
         }
@@ -209,27 +236,54 @@ SectionCard {
         SettingsRow {
             label: I18n.t("JPEG QUALITY")
 
-            TextField {
-                id: jpegQualityInput
-                width: 120
-                height: section.controlHeight
-                color: ThemeColors.foreground
-                selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
-                selectedTextColor: ThemeColors.foreground
-                font.pixelSize: section.fontSizeNormal
-                leftPadding: 11
-                rightPadding: 11
-                verticalAlignment: TextInput.AlignVCenter
-                validator: IntValidator { bottom: 10; top: 100 }
-                onTextChanged: section.edited()
+            Column {
+                width: parent.width
+                spacing: 4
 
-                background: Rectangle {
-                    color: jpegQualityInput.activeFocus ? ThemeColors.fieldColorFocus : ThemeColors.fieldColor
-                    radius: section.controlRadius
-                    border.width: 1
-                    border.color: jpegQualityInput.activeFocus ? ThemeColors.borderActive
-                                : (jpegQualityInput.hovered ? ThemeColors.borderStrong : ThemeColors.border)
-                    Behavior on color { ColorAnimation { duration: 120 } }
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    TextField {
+                        id: jpegQualityInput
+                        width: 110
+                        height: section.controlHeight
+                        color: ThemeColors.foreground
+                        selectionColor: Qt.alpha(ThemeColors.accent, 0.35)
+                        selectedTextColor: ThemeColors.foreground
+                        font.pixelSize: section.fontSizeNormal
+                        leftPadding: 11
+                        rightPadding: 11
+                        verticalAlignment: TextInput.AlignVCenter
+                        validator: IntValidator { bottom: 10; top: 100 }
+                        onTextChanged: section.edited()
+
+                        background: Rectangle {
+                            color: jpegQualityInput.activeFocus ? ThemeColors.fieldColorFocus : ThemeColors.fieldColor
+                            radius: section.controlRadius
+                            border.width: 1
+                            border.color: !jpegQualityInput.acceptableInput ? ThemeColors.error
+                                        : (jpegQualityInput.activeFocus ? ThemeColors.borderActive
+                                           : (jpegQualityInput.hovered ? ThemeColors.borderStrong : ThemeColors.border))
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "% · 10–100"
+                        color: ThemeColors.subtleForeground
+                        font.pixelSize: section.fontSizeHint
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: !jpegQualityInput.acceptableInput
+                    text: I18n.t("Enter a value between %1 and %2", 10, 100)
+                    color: ThemeColors.error
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
                 }
             }
         }
