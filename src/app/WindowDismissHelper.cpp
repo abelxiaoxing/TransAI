@@ -68,19 +68,22 @@ bool applyNativeGlassStyle(QWindow *window, bool *nativeBorderOut = nullptr)
 #elif defined(Q_OS_LINUX)
     // KWin advertises this effect as a root property. Do not make the
     // surface translucent on an X server without a supporting compositor.
-    if (auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
-        Display *display = x11->display();
-        const Atom blur = XInternAtom(display, "_KDE_NET_WM_BLUR_BEHIND_REGION", True);
-        Atom type = None;
-        int format = 0;
-        unsigned long count = 0, after = 0;
-        unsigned char *data = nullptr;
-        if (blur != None && XGetWindowProperty(display, DefaultRootWindow(display), blur, 0, 0, False,
-                AnyPropertyType, &type, &format, &count, &after, &data) == Success && type != None) {
-            XChangeProperty(display, window->winId(), blur, XA_CARDINAL, 32, PropModeReplace, nullptr, 0);
-            glass = true;
+    if (QGuiApplication::platformName() == QLatin1String("xcb")) {
+        if (auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>()) {
+            if (Display *display = x11->display()) {
+                const Atom blur = XInternAtom(display, "_KDE_NET_WM_BLUR_BEHIND_REGION", True);
+                Atom type = None;
+                int format = 0;
+                unsigned long count = 0, after = 0;
+                unsigned char *data = nullptr;
+                if (blur != None && XGetWindowProperty(display, DefaultRootWindow(display), blur, 0, 0, False,
+                        AnyPropertyType, &type, &format, &count, &after, &data) == Success && type != None) {
+                    XChangeProperty(display, window->winId(), blur, XA_CARDINAL, 32, PropModeReplace, nullptr, 0);
+                    glass = true;
+                }
+                if (data) XFree(data);
+            }
         }
-        if (data) XFree(data);
     }
 #endif
     return glass;
