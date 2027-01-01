@@ -84,7 +84,7 @@ jobs:
         run: |
           ./scripts/linux-package.sh \
             --build-dir build \
-            --qt-prefix "$Qt6_DIR" \
+            --qt-prefix "${QT_ROOT_DIR:-$Qt6_DIR}" \
             --tag "$TAG" \
             --out-dir dist \
             --smoke-test
