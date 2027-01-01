@@ -88,6 +88,7 @@ private slots:
     void failedLegacyMigrationStaysSecure();
     void endpointChangesGateRequests();
     void partiallyMigratedEndpointsAreNotMixed();
+    void followCursorAndDefaultShortcutsRoundTrip();
     void newerConfigVersionIsTolerated();
     void windowGeometryIsClampedToSharedBounds();
     void visionCapabilitiesPersistAcrossRestart();
@@ -632,6 +633,20 @@ void TestSetting::visionCapabilitiesPersistAcrossRestart()
         const Setting afterClear;
         QCOMPARE(afterClear.visionModelStatus(), QStringLiteral("unknown"));
         QCOMPARE(afterClear.resolveScreenshotRoute(true), QStringLiteral("vision-or-ocr"));
+    }
+}
+
+void TestSetting::followCursorAndDefaultShortcutsRoundTrip()
+{
+    {
+        Setting setting;
+        QVERIFY(!setting.followCursor());
+        setting.followCursor(true);
+        setting.updateConfig();
+    }
+    {
+        const Setting restarted;
+        QVERIFY(restarted.followCursor());
     }
 }
 

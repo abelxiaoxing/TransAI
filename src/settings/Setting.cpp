@@ -47,6 +47,7 @@ const char kWindowHeightKey[] = "windowHeight";
 const char kSettingsWindowWidthKey[] = "settingsWindowWidth";
 const char kSettingsWindowHeightKey[] = "settingsWindowHeight";
 const char kAutoStartKey[] = "autoStart";
+const char kFollowCursorKey[] = "followCursor";
 const char kAutoCheckUpdatesKey[] = "autoCheckUpdates";
 const char kUpdateMirrorModeKey[] = "updateMirrorMode";
 const char kUpdateCustomMirrorKey[] = "updateCustomMirror";
@@ -170,6 +171,7 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
     loadShortcuts({});
     // System & update defaults.
     _autoStart = false;
+    _followCursor = false;
     _autoCheckUpdates = true;
     _updateMirrorMode = QStringLiteral("auto");
     // First launch (config without a displayLanguage key) follows the system
@@ -383,6 +385,11 @@ bool Setting::loadConfig()
         _autoStart = parsedAutoStart;
         emit autoStartChanged();
     }
+    const bool parsedFollowCursor = obj.value(kFollowCursorKey).toBool(false);
+    if (_followCursor != parsedFollowCursor) {
+        _followCursor = parsedFollowCursor;
+        emit followCursorChanged();
+    }
     const bool parsedAutoCheck = obj.value(kAutoCheckUpdatesKey).toBool(true);
     if (_autoCheckUpdates != parsedAutoCheck) {
         _autoCheckUpdates = parsedAutoCheck;
@@ -519,6 +526,7 @@ void Setting::updateConfig()
         {kSettingsWindowWidthKey, _settingsWindowWidth},
         {kSettingsWindowHeightKey, _settingsWindowHeight},
         {kAutoStartKey, _autoStart},
+        {kFollowCursorKey, _followCursor},
         {kAutoCheckUpdatesKey, _autoCheckUpdates},
         {kUpdateMirrorModeKey, _updateMirrorMode},
         {kUpdateCustomMirrorKey, _updateCustomMirror},

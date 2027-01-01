@@ -78,6 +78,7 @@ Item {
         applyProviderSettings(selectedProvider)
         hotkeySection.load(false)
         languageSection.languageIndex = displayLanguageIndex(setting.displayLanguage)
+        languageSection.followCursorEnabled = setting.followCursor
         languageSection.autoStartError = ""
         if (typeof autoStartManager !== "undefined" && autoStartManager !== null) {
             autoStartManager.refresh()
@@ -108,6 +109,7 @@ Item {
             setting.openaiModel = selectedModel.trim().length > 0 ? selectedModel.trim() : defaultOpenAiModel
         }
         setting.displayLanguage = displayLanguageFromIndex(languageSection.languageIndex)
+        setting.followCursor = languageSection.followCursorEnabled
         setting.autoStart = languageSection.autoStartEnabled
         setting.autoCheckUpdates = updateSection.autoCheckEnabled
         setting.updateMirrorMode = updateSection.mirrorMode
@@ -323,6 +325,7 @@ Item {
             LanguageSection {
                 id: languageSection
                 onLanguageActivated: saveConfig()
+                onFollowCursorToggled: saveConfig()
                 onAutoStartToggled: function(enabled) {
                     if (typeof autoStartManager !== "undefined" && autoStartManager !== null) {
                         const ok = autoStartManager.setEnabled(enabled)

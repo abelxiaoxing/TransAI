@@ -58,6 +58,9 @@ class Setting : public QObject
 
     // Launch at OS login (registered with --background).
     Q_PROPERTY_AUTO(bool, autoStart);
+    // Position the main window near the cursor when triggered by a command
+    // (non-Wayland platforms; disabled by default to preserve last position).
+    Q_PROPERTY_AUTO(bool, followCursor);
 
     // Software auto-update preferences:
     //   autoCheckUpdates    — silent background check on startup (default true)

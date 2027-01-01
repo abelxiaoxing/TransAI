@@ -38,6 +38,7 @@ Window {
     property double lastPointerLeaveMs: -1
     // 后台静默检查发现新版本时，若窗口当前隐藏（如开机自启到托盘），待下次打开窗口时自动弹出提示。
     property bool pendingUpdatePrompt: false
+    property bool positionAtCursorOnShow: false
     property string captureCommand: ""
     readonly property bool hasUpdateService: typeof updateService !== "undefined" && updateService !== null
     readonly property bool updateBlocksAutoHide: updateOverlay.shown || (hasUpdateService && updateService.downloadingOrInstalling)
@@ -80,6 +81,12 @@ Window {
     function showMainWindow() {
         closeWindowAnimation.stop()
         const wasHidden = !mainWindow.visible
+        if (positionAtCursorOnShow) {
+            positionAtCursorOnShow = false
+            if (!mainWindow.pinned) {
+                windowDismiss.positionNearCursor(mainWindow)
+            }
+        }
         mainWindow.opacity = 1
         lastPointerLeaveMs = -1
         mainWindow.show()
@@ -107,14 +114,17 @@ Window {
         console.debug("Application command:", command)
         if (captureCommand || screenshotCapture.captureInProgress) return
         if (command === "translate-selection") {
+            positionAtCursorOnShow = setting.followCursor && !mainWindow.visible && !mainWindow.pinned
             selectionTextProvider.requestSelectedText()
         } else if (command === "translate-screenshot" || command === "extract-text") {
             captureCommand = command
+            positionAtCursorOnShow = setting.followCursor && !mainWindow.pinned
             selectionTextProvider.cancelRequest()
             closeWindowAnimation.stop()
             mainWindow.visible = false
             screenshotDelayTimer.restart()
         } else if (command === "show") {
+            positionAtCursorOnShow = false
             showMainWindow()
         }
     }

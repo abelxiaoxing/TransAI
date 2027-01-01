@@ -24,6 +24,7 @@ private slots:
     void untrackedNullWindowIsIgnored();
     void framelessStyleNoOpsOffscreen();
     void staysOnSecondaryScreen();
+    void nearCursorPositionClampsAndFlipsAbove();
 };
 
 void TestWindowDismiss::initTestCase() {
@@ -110,6 +111,28 @@ void TestWindowDismiss::staysOnSecondaryScreen() {
         ++tested;
     }
     QCOMPARE(tested, 2);
+}
+
+void TestWindowDismiss::nearCursorPositionClampsAndFlipsAbove() {
+    const WindowDismissHelper helper;
+    QVERIFY(!helper.followCursorSupported()); // offscreen platform
+
+    const QRect area(0, 0, 1920, 1080);
+    const QSize win(440, 200);
+
+    // Normal placement slightly below-right of cursor.
+    QCOMPARE(helper.computeNearCursorPosition(QPoint(300, 300), win, area), QPoint(314, 318));
+
+    // Near bottom edge: flips cleanly above the cursor instead of clipping.
+    QCOMPARE(helper.computeNearCursorPosition(QPoint(300, 950), win, area), QPoint(314, 732));
+
+    // Near right edge: clamps X inside screen bounds.
+    QCOMPARE(helper.computeNearCursorPosition(QPoint(1850, 300), win, area), QPoint(1480, 318));
+
+    // Secondary monitor with negative coordinates stays inside that monitor.
+    const QRect secondary(-1280, -160, 1280, 800);
+    const QPoint pos = helper.computeNearCursorPosition(QPoint(-100, 600), win, secondary);
+    QVERIFY(secondary.contains(QRect(pos, win)));
 }
 
 int main(int argc, char* argv[]) {

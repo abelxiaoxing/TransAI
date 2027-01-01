@@ -32,6 +32,8 @@ QtObject {
         "DISPLAY LANGUAGE": "界面语言",
         "LAUNCH AT LOGIN": "开机自启动",
         "Start silently in the system tray at login": "开机时静默启动到系统托盘",
+        "POPUP POSITION": "弹出位置",
+        "Appear near the mouse cursor when triggered": "触发翻译时在鼠标光标附近弹出",
 
         // Software update card & prompt overlay
         "Software Update": "软件更新",

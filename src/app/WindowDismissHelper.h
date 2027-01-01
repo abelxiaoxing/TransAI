@@ -35,6 +35,7 @@ class WindowDismissHelper : public QObject
     Q_PROPERTY(bool usesNativeBorder READ usesNativeBorder NOTIFY usesNativeBorderChanged)
     Q_PROPERTY(bool nativeGlass READ nativeGlass NOTIFY nativeGlassChanged)
     Q_PROPERTY(bool systemSizing READ systemSizing NOTIFY systemSizingChanged)
+    Q_PROPERTY(bool followCursorSupported READ followCursorSupported CONSTANT)
 
 public:
     explicit WindowDismissHelper(QObject *parent = nullptr);
@@ -43,11 +44,16 @@ public:
     bool usesNativeBorder() const { return m_usesNativeBorder; }
     bool nativeGlass() const { return m_nativeGlass; }
     bool systemSizing() const { return m_systemSizing; }
+    bool followCursorSupported() const;
 
     // msecsSincePointerLeave: milliseconds since the pointer last left the
     // window surface, or -1 when it has not left since the window was shown.
     Q_INVOKABLE bool shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const;
     Q_INVOKABLE void ensureWindowVisible(QWindow *window) const;
+    Q_INVOKABLE void positionNearCursor(QWindow *window) const;
+    Q_INVOKABLE QPoint computeNearCursorPosition(const QPoint &cursorPos,
+                                                 const QSize &windowSize,
+                                                 const QRect &availableArea) const;
     Q_INVOKABLE QRect availableGeometry(QWindow *window) const;
     Q_INVOKABLE void setWindowGeometry(QWindow *window, const QRect &geometry) const;
     // Apply the native backdrop on show and after flags change.

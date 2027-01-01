@@ -1,5 +1,6 @@
 #include "WindowDismissHelper.h"
 
+#include <QCursor>
 #include <QDateTime>
 #include <QEvent>
 #include <QGuiApplication>
@@ -35,6 +36,68 @@ bool WindowDismissHelper::useTransparentRoundedWindow() const
 {
     const QString platform = QGuiApplication::platformName();
     return platform.startsWith(QLatin1String("wayland")) || platform == QLatin1String("cocoa");
+}
+
+bool WindowDismissHelper::followCursorSupported() const
+{
+    const QString platform = QGuiApplication::platformName();
+    if (platform.startsWith(QLatin1String("wayland"))
+        || platform == QLatin1String("offscreen")
+        || platform == QLatin1String("minimal")
+        || platform == QLatin1String("dummy")) {
+        return false;
+    }
+    return true;
+}
+
+QPoint WindowDismissHelper::computeNearCursorPosition(const QPoint &cursorPos,
+                                                      const QSize &windowSize,
+                                                      const QRect &availableArea) const
+{
+    if (availableArea.isEmpty()) {
+        return cursorPos;
+    }
+    constexpr int kOffsetX = 14;
+    constexpr int kOffsetY = 18;
+    const int w = qMax(1, windowSize.width());
+    const int h = qMax(1, windowSize.height());
+
+    int x = cursorPos.x() + kOffsetX;
+    int y = cursorPos.y() + kOffsetY;
+    // Flip above the cursor when opening below would clip past the bottom edge
+    // and there is enough space above.
+    if (y + h > availableArea.bottom() + 1 && cursorPos.y() - h - kOffsetY >= availableArea.top()) {
+        y = cursorPos.y() - h - kOffsetY;
+    }
+    const int maxX = availableArea.x() + qMax(0, availableArea.width() - w);
+    const int maxY = availableArea.y() + qMax(0, availableArea.height() - h);
+    return QPoint(qBound(availableArea.x(), x, maxX), qBound(availableArea.y(), y, maxY));
+}
+
+void WindowDismissHelper::positionNearCursor(QWindow *window) const
+{
+    if (!window || !followCursorSupported()) {
+        return;
+    }
+    const QPoint cursor = QCursor::pos();
+    QScreen *screen = QGuiApplication::screenAt(cursor);
+    if (!screen) {
+        screen = window->screen() ? window->screen() : QGuiApplication::primaryScreen();
+    }
+    if (!screen) {
+        return;
+    }
+    const QRect area = screen->availableGeometry();
+    if (area.isEmpty()) {
+        return;
+    }
+    if (window->screen() != screen) {
+        window->setScreen(screen);
+    }
+    const QSize size = window->frameGeometry().isValid() && !window->frameGeometry().size().isEmpty()
+        ? window->frameGeometry().size()
+        : window->size();
+    window->setFramePosition(computeNearCursorPosition(cursor, size, area));
 }
 
 QRect WindowDismissHelper::availableGeometry(QWindow *window) const
