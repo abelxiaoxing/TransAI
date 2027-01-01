@@ -50,6 +50,158 @@ bool WindowDismissHelper::followCursorSupported() const
     return true;
 }
 
+bool WindowDismissHelper::floatingWindowPositioningSupported() const
+{
+    return !QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+}
+
+QRect WindowDismissHelper::computePreviewWindowGeometry(const QRect &hostGeometry,
+                                                        const QSize &imageDipSize,
+                                                        const QRect &availableArea,
+                                                        int chromePadding) const
+{
+    if (availableArea.isEmpty()) {
+        return QRect();
+    }
+
+    constexpr int kGap = 10;
+    constexpr int kMargin = 12;
+    constexpr int kMinWinW = 180;
+    constexpr int kMinWinH = 120;
+    constexpr int kMinImageW = 64;
+    constexpr int kMinImageH = 48;
+
+    const int pad = qMax(0, chromePadding);
+    const int areaLeft = availableArea.x();
+    const int areaTop = availableArea.y();
+    const int areaRight = areaLeft + availableArea.width();
+    const int areaBottom = areaTop + availableArea.height();
+
+    const int usableW = qMax(1, availableArea.width() - 2 * kMargin);
+    const int usableH = qMax(1, availableArea.height() - 2 * kMargin);
+    const int minW = qMin(kMinWinW, usableW);
+    const int minH = qMin(kMinWinH, usableH);
+    const int maxWinW = qMin(usableW, qMax(minW, qMin(820, int(availableArea.width() * 0.65))));
+    const int maxWinH = qMin(usableH, qMax(minH, qMin(600, int(availableArea.height() * 0.68))));
+
+    const qreal natW = qMax(1, imageDipSize.width());
+    const qreal natH = qMax(1, imageDipSize.height());
+
+    struct FitResult {
+        bool valid = false;
+        int winW = 0;
+        int winH = 0;
+        qint64 imageArea = 0;
+    };
+
+    const auto fitToBox = [&](int boxW, int boxH) -> FitResult {
+        const int availImgW = boxW - 2 * pad;
+        const int availImgH = boxH - 2 * pad;
+        if (boxW < minW || boxH < minH || availImgW < kMinImageW || availImgH < kMinImageH) {
+            return {};
+        }
+        const qreal scale = qMin(1.0, qMin(qreal(availImgW) / natW, qreal(availImgH) / natH));
+        const int imgW = qMax(1, qRound(natW * scale));
+        const int imgH = qMax(1, qRound(natH * scale));
+        FitResult out;
+        out.valid = true;
+        out.winW = qMin(boxW, qMax(minW, imgW + 2 * pad));
+        out.winH = qMin(boxH, qMax(minH, imgH + 2 * pad));
+        out.imageArea = qint64(imgW) * qint64(imgH);
+        return out;
+    };
+
+    const FitResult ideal = fitToBox(maxWinW, maxWinH);
+    const auto clampedCenter = [&]() -> QRect {
+        const int winW = ideal.valid ? ideal.winW : qMin(maxWinW, usableW);
+        const int winH = ideal.valid ? ideal.winH : qMin(maxWinH, usableH);
+        const int x = areaLeft + qMax(0, (availableArea.width() - winW) / 2);
+        const int y = areaTop + qMax(0, (availableArea.height() - winH) / 2);
+        return QRect(x, y, winW, winH);
+    };
+
+    if (hostGeometry.isEmpty()) {
+        return clampedCenter();
+    }
+
+    const int hostLeft = hostGeometry.x();
+    const int hostTop = hostGeometry.y();
+    const int hostRight = hostLeft + hostGeometry.width();
+    const int hostBottom = hostTop + hostGeometry.height();
+
+    struct Candidate {
+        QRect rect;
+        qint64 imageArea = 0;
+        bool valid = false;
+    };
+
+    const auto clampX = [&](int x, int winW) {
+        return qBound(areaLeft + kMargin, x, qMax(areaLeft + kMargin, areaRight - kMargin - winW));
+    };
+    const auto clampY = [&](int y, int winH) {
+        return qBound(areaTop + kMargin, y, qMax(areaTop + kMargin, areaBottom - kMargin - winH));
+    };
+
+    // Priority tie-break order: Right -> Left -> Below -> Above.
+    // Right sits immediately beside the toolbar thumbnail for side-by-side reading.
+    Candidate candidates[4];
+    {
+        // Right
+        const int boxW = qMin(maxWinW, (areaRight - kMargin) - (hostRight + kGap));
+        const FitResult f = fitToBox(boxW, maxWinH);
+        if (f.valid) {
+            candidates[0] = { QRect(hostRight + kGap, clampY(hostTop, f.winH), f.winW, f.winH), f.imageArea, true };
+        }
+    }
+    {
+        // Left
+        const int boxW = qMin(maxWinW, (hostLeft - kGap) - (areaLeft + kMargin));
+        const FitResult f = fitToBox(boxW, maxWinH);
+        if (f.valid) {
+            candidates[1] = { QRect(hostLeft - kGap - f.winW, clampY(hostTop, f.winH), f.winW, f.winH), f.imageArea, true };
+        }
+    }
+    {
+        // Below
+        const int boxH = qMin(maxWinH, (areaBottom - kMargin) - (hostBottom + kGap));
+        const FitResult f = fitToBox(maxWinW, boxH);
+        if (f.valid) {
+            const int centeredX = hostLeft + (hostGeometry.width() - f.winW) / 2;
+            candidates[2] = { QRect(clampX(centeredX, f.winW), hostBottom + kGap, f.winW, f.winH), f.imageArea, true };
+        }
+    }
+    {
+        // Above
+        const int boxH = qMin(maxWinH, (hostTop - kGap) - (areaTop + kMargin));
+        const FitResult f = fitToBox(maxWinW, boxH);
+        if (f.valid) {
+            const int centeredX = hostLeft + (hostGeometry.width() - f.winW) / 2;
+            candidates[3] = { QRect(clampX(centeredX, f.winW), hostTop - kGap - f.winH, f.winW, f.winH), f.imageArea, true };
+        }
+    }
+
+    qint64 bestArea = 0;
+    for (const Candidate &c : candidates) {
+        if (c.valid && c.imageArea > bestArea) {
+            bestArea = c.imageArea;
+        }
+    }
+
+    const bool hasGoodUnoccludedSide = bestArea > 0
+        && (!ideal.valid || bestArea * 100 >= ideal.imageArea * 35 || bestArea >= qint64(240) * 160);
+    if (!hasGoodUnoccludedSide) {
+        return clampedCenter();
+    }
+
+    // Prefer the highest-priority side within 85% of the largest fitted area.
+    for (const Candidate &c : candidates) {
+        if (c.valid && c.imageArea * 100 >= bestArea * 85) {
+            return c.rect;
+        }
+    }
+    return clampedCenter();
+}
+
 QPoint WindowDismissHelper::computeNearCursorPosition(const QPoint &cursorPos,
                                                       const QSize &windowSize,
                                                       const QRect &availableArea) const
@@ -181,6 +333,33 @@ void WindowDismissHelper::applyFramelessWindowStyle(QWindow *window)
     }
 }
 
+void WindowDismissHelper::applyAuxiliaryWindowStyle(QWindow *window) const
+{
+    if (!window || !window->isVisible()) return;
+#if defined(Q_OS_WIN)
+    if (QGuiApplication::platformName() != QLatin1String("windows")) {
+        return;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) {
+        return;
+    }
+    constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
+    constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    constexpr DWORD kDwmwaBorderColor = 34;
+    constexpr DWORD kDwmwcpRound = 2;
+
+    const BOOL darkMode = TRUE;
+    DwmSetWindowAttribute(hwnd, kDwmwaUseImmersiveDarkMode, &darkMode, sizeof(darkMode));
+    const DWORD cornerPref = kDwmwcpRound;
+    DwmSetWindowAttribute(hwnd, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
+    const COLORREF borderColor = RGB(0x48, 0x59, 0x70);
+    DwmSetWindowAttribute(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
+#else
+    Q_UNUSED(window);
+#endif
+}
+
 bool WindowDismissHelper::shouldHideOnDeactivate(qint64 msecsSincePointerLeave) const
 {
     // Headless platforms (offscreen/minimal/dummy) never produce a real user
@@ -236,6 +415,7 @@ void WindowDismissHelper::ensureWindowVisible(QWindow *window) const
 void WindowDismissHelper::trackWindow(QWindow *window)
 {
     if (window) {
+        m_mainWindow = window;
         window->installEventFilter(this);
 #ifdef Q_OS_WIN
         if (QGuiApplication::platformName() == QLatin1String("windows")) {
@@ -246,6 +426,18 @@ void WindowDismissHelper::trackWindow(QWindow *window)
         if (window->isVisible()) {
             applyFramelessWindowStyle(window);
         }
+    }
+}
+
+void WindowDismissHelper::trackAuxiliaryWindow(QWindow *window)
+{
+    if (!window) {
+        return;
+    }
+    window->removeEventFilter(this);
+    window->installEventFilter(this);
+    if (window->isVisible()) {
+        applyAuxiliaryWindowStyle(window);
     }
 }
 
@@ -287,7 +479,11 @@ bool WindowDismissHelper::eventFilter(QObject *watched, QEvent *event)
         break;
     case QEvent::Show:
         if (auto *window = qobject_cast<QWindow *>(watched)) {
-            applyFramelessWindowStyle(window);
+            if (window == m_mainWindow) {
+                applyFramelessWindowStyle(window);
+            } else {
+                applyAuxiliaryWindowStyle(window);
+            }
         }
         break;
     default:

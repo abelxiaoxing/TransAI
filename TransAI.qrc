@@ -24,6 +24,7 @@
         <file>qml/WindowGeometry.qml</file>
         <file>qml/GlassSurface.qml</file>
         <file>qml/MainHistoryPopup.qml</file>
+        <file>qml/ScreenshotPreviewWindow.qml</file>
         <file>qml/RegionSelectorWindow.qml</file>
         <file>qml/AppBackground.qml</file>
         <file>qml/ThemedComboBox.qml</file>

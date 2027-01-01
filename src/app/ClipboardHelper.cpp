@@ -15,3 +15,11 @@ void ClipboardHelper::setText(const QString& text)
     }
     QGuiApplication::clipboard()->setText(text);
 }
+
+void ClipboardHelper::setImage(const QImage& image)
+{
+    if (image.isNull()) {
+        return;
+    }
+    QGuiApplication::clipboard()->setImage(image);
+}

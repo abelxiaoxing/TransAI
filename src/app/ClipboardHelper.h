@@ -1,6 +1,7 @@
 #ifndef CLIPBOARDHELPER_H
 #define CLIPBOARDHELPER_H
 
+#include <QImage>
 #include <QObject>
 #include <QString>
 
@@ -16,6 +17,7 @@ public:
     // Writes text to the system clipboard. Empty text is ignored so a
     // mis-tapped copy button never clears the user's clipboard.
     Q_INVOKABLE void setText(const QString& text);
+    Q_INVOKABLE void setImage(const QImage& image);
 };
 
 #endif // CLIPBOARDHELPER_H

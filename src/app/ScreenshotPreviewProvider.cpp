@@ -6,21 +6,44 @@ ScreenshotPreviewStore::ScreenshotPreviewStore(QObject* parent)
     : QObject(parent) {}
 
 QUrl ScreenshotPreviewStore::publish(const QImage& image) {
-    const QImage thumbnail = image.width() > kThumbnailBounds.width() || image.height() > kThumbnailBounds.height()
-        ? image.scaled(kThumbnailBounds, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+    const QImage stored = image.width() > kMaxPreviewBounds.width() || image.height() > kMaxPreviewBounds.height()
+        ? image.scaled(kMaxPreviewBounds, Qt::KeepAspectRatio, Qt::SmoothTransformation)
         : image;
-    QMutexLocker locker(&m_mutex);
-    m_image = thumbnail;
-    ++m_generation;
+    quint64 generation = 0;
+    {
+        QMutexLocker locker(&m_mutex);
+        m_image = stored;
+        generation = ++m_generation;
+    }
+    emit imageChanged();
 
     // `image://<providerId>/<id>`: the id only has to be unique per published
     // screenshot, and it doubles as the cache buster (see publish()).
-    return QUrl(QStringLiteral("image://transai-screenshot/%1").arg(m_generation));
+    return QUrl(QStringLiteral("image://transai-screenshot/%1").arg(generation));
+}
+
+void ScreenshotPreviewStore::clear() {
+    bool changed = false;
+    {
+        QMutexLocker locker(&m_mutex);
+        if (!m_image.isNull()) {
+            m_image = QImage();
+            changed = true;
+        }
+    }
+    if (changed) {
+        emit imageChanged();
+    }
 }
 
 QImage ScreenshotPreviewStore::image() const {
     QMutexLocker locker(&m_mutex);
     return m_image;
+}
+
+QSize ScreenshotPreviewStore::imageSize() const {
+    QMutexLocker locker(&m_mutex);
+    return m_image.size();
 }
 
 ScreenshotPreviewProvider::ScreenshotPreviewProvider(const ScreenshotPreviewStore* store)

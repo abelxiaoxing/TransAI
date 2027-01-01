@@ -19,6 +19,11 @@ Item {
     readonly property bool failed: session.phase === TranslationSession.Failed
     readonly property bool incomplete: session.phase === TranslationSession.Incomplete
     readonly property bool hasPreview: session.preview !== null
+    readonly property string previewImageUrl: session.preview ? screenshotPreview.publish(session.preview).toString() : ""
+    property bool previewPinned: false
+    readonly property bool previewWindowOpen: screenshotPreviewWindow.visible
+    readonly property bool previewWindowHovered: screenshotPreviewWindow.hovered
+    readonly property bool previewWindowActive: screenshotPreviewWindow.active
     readonly property bool historyOpen: historyPopup.opened
     readonly property bool sourceOnly: !failed && !incomplete && !session.output && !hasPreview
                                        && session.phase !== TranslationSession.Translating
@@ -90,8 +95,68 @@ Item {
         return /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/.test(text) ? "English" : "简体中文"
     }
 
+    function closeScreenshotPreview() {
+        previewHoverTimer.stop()
+        previewCloseTimer.stop()
+        previewPinned = false
+        screenshotPreviewWindow.closePreview()
+        screenshotHoverPreview.close()
+    }
+
+    function openScreenshotPreview(pinMode) {
+        if (!root.hasPreview || !root.previewImageUrl) return
+        previewHoverTimer.stop()
+        previewCloseTimer.stop()
+        if (pinMode) previewPinned = true
+        if (windowDismiss.floatingWindowPositioningSupported || pinMode) {
+            screenshotHoverPreview.close()
+            screenshotPreviewWindow.openPreview(pinMode)
+        } else {
+            screenshotHoverPreview.open()
+        }
+    }
+
+    function togglePinnedPreview() {
+        if (!root.hasPreview) return
+        if (screenshotPreviewWindow.visible && previewPinned) {
+            closeScreenshotPreview()
+        } else {
+            openScreenshotPreview(true)
+        }
+    }
+
+    function dismissScreenshotPreview() {
+        closeScreenshotPreview()
+        session.preview = null
+        inputArea.textedit.forceActiveFocus()
+    }
+
+    function syncPreviewHoverState() {
+        if (!root.hasPreview) {
+            closeScreenshotPreview()
+            return
+        }
+        const pointerOnEither = previewAreaHover.hovered || screenshotPreviewWindow.hovered
+        if (pointerOnEither) {
+            previewCloseTimer.stop()
+            if (!screenshotPreviewWindow.visible && !screenshotHoverPreview.opened && !previewPinned) {
+                previewHoverTimer.restart()
+            }
+        } else {
+            previewHoverTimer.stop()
+            if (!previewPinned) {
+                if (screenshotPreviewWindow.visible) previewCloseTimer.restart()
+                else screenshotHoverPreview.close()
+            }
+        }
+    }
+
     function dismissPopups() {
         var dismissed = false
+        if (screenshotPreviewWindow.visible || screenshotHoverPreview.opened) {
+            closeScreenshotPreview()
+            dismissed = true
+        }
         if (historyPopup.opened) {
             historyPopup.close()
             dismissed = true
@@ -141,11 +206,38 @@ Item {
 
     onCanCollapseInputChanged: if (!canCollapseInput) inputCollapsed = false
     onInputTextChanged: copyFeedback.stop()
+    onHasPreviewChanged: {
+        if (!hasPreview) {
+            closeScreenshotPreview()
+            screenshotPreview.clear()
+        }
+    }
+    onVisibleChanged: if (!visible) closeScreenshotPreview()
+
+    Connections {
+        target: root.Window.window
+        function onVisibleChanged() {
+            if (!root.Window.window || !root.Window.window.visible) root.closeScreenshotPreview()
+        }
+        function onXChanged() {
+            if (screenshotPreviewWindow.visible && !screenshotPreviewWindow.manuallyMoved) screenshotPreviewWindow.reposition()
+        }
+        function onYChanged() {
+            if (screenshotPreviewWindow.visible && !screenshotPreviewWindow.manuallyMoved) screenshotPreviewWindow.reposition()
+        }
+        function onWidthChanged() {
+            if (screenshotPreviewWindow.visible && !screenshotPreviewWindow.manuallyMoved) screenshotPreviewWindow.reposition()
+        }
+        function onHeightChanged() {
+            if (screenshotPreviewWindow.visible && !screenshotPreviewWindow.manuallyMoved) screenshotPreviewWindow.reposition()
+        }
+    }
 
     TranslationSession {
         id: session
         onCancelPendingSelection: root.cancelPendingSelection()
         onStarted: {
+            root.closeScreenshotPreview()
             historyPopup.close()
             langSelector.popup.close()
             copyFeedback.stop()
@@ -316,37 +408,141 @@ Item {
         anchors.topMargin: root.hasPreview ? (header.height - height) / 2 : Math.min(9, (inputItem.height - height) / 2)
         spacing: 2
 
-        ToolIconButton {
+        Rectangle {
+            id: screenshotPreviewPill
             visible: root.hasPreview
-            width: 76; height: 26
-            cornerRadius: 8
-            active: true
-            activeBg: ThemeColors.chipBg
-            text: I18n.t("Return to text input")
-            onClicked: {
-                session.preview = null
-                inputArea.textedit.forceActiveFocus()
-            }
-            // An ultrawide single line can be just a few pixels high.
-            VectorIcon {
+            height: 26
+            width: screenshotPreviewBtn.width + previewDivider.width + dismissScreenshotBtn.width
+            radius: 8
+            color: root.previewWindowOpen || previewAreaHover.hovered
+                   ? ThemeColors.accentSoft : ThemeColors.chipBg
+            border.width: 1
+            border.color: root.previewPinned || root.previewWindowOpen
+                          ? ThemeColors.accentBorder
+                          : (previewAreaHover.hovered || dismissScreenshotArea.containsMouse
+                             ? ThemeColors.borderStrong : ThemeColors.chipBorder)
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Behavior on border.color { ColorAnimation { duration: 110 } }
+
+            Item {
+                id: screenshotPreviewBtn
                 anchors.left: parent.left
-                anchors.leftMargin: 5
-                anchors.verticalCenter: parent.verticalCenter
-                width: 14; height: 14
-                name: "image"
-                color: ThemeColors.accent
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: root.width < 400 ? 65 : 71
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Preview screenshot")
+                Accessible.onPressAction: root.togglePinnedPreview()
+
+                HoverHandler {
+                    id: previewAreaHover
+                    onHoveredChanged: root.syncPreviewHoverState()
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.togglePinnedPreview()
+                }
+
+                // An ultrawide single line can be just a few pixels high.
+                VectorIcon {
+                    id: previewGlyph
+                    anchors.left: parent.left
+                    anchors.leftMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 13; height: 13
+                    name: "image"
+                    color: ThemeColors.accent
+                }
+                Item {
+                    id: thumbSlot
+                    anchors.left: previewGlyph.right
+                    anchors.leftMargin: 4
+                    anchors.right: parent.right
+                    anchors.rightMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 18
+
+                    Image {
+                        id: screenshotPreviewImage
+                        anchors.centerIn: parent
+                        source: root.previewImageUrl
+                        sourceSize: Qt.size(Math.max(1, Math.ceil(thumbSlot.width * Screen.devicePixelRatio)),
+                                            Math.max(1, Math.ceil(thumbSlot.height * Screen.devicePixelRatio)))
+                        width: Math.min(thumbSlot.width, implicitWidth / Screen.devicePixelRatio)
+                        height: Math.min(thumbSlot.height, implicitHeight / Screen.devicePixelRatio)
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        cache: false
+                        Accessible.ignored: true
+                    }
+                }
             }
-            Image {
-                id: screenshotPreviewImage
-                anchors.centerIn: parent
-                anchors.horizontalCenterOffset: 8
-                width: Math.min(50, sourceSize.width / Screen.devicePixelRatio)
-                height: Math.min(18, sourceSize.height / Screen.devicePixelRatio)
-                source: session.preview ? screenshotPreview.publish(session.preview).toString() : ""
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                cache: false
-                Accessible.ignored: true
+
+            Rectangle {
+                id: previewDivider
+                anchors.left: screenshotPreviewBtn.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 14
+                color: ThemeColors.borderStrong
+            }
+
+            Item {
+                id: dismissScreenshotBtn
+                anchors.left: previewDivider.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 22
+                Accessible.role: Accessible.Button
+                Accessible.name: I18n.t("Return to text input")
+                Accessible.onPressAction: root.dismissScreenshotPreview()
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    radius: 6
+                    color: dismissScreenshotArea.pressed ? ThemeColors.controlDown
+                         : dismissScreenshotArea.containsMouse ? ThemeColors.controlHover : "transparent"
+                    Behavior on color { ColorAnimation { duration: 100 } }
+                }
+
+                VectorIcon {
+                    anchors.centerIn: parent
+                    width: 10; height: 10
+                    name: "close"
+                    color: dismissScreenshotArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
+                }
+
+                MouseArea {
+                    id: dismissScreenshotArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.dismissScreenshotPreview()
+                }
+
+                ToolTip {
+                    id: dismissScreenshotTip
+                    visible: dismissScreenshotArea.containsMouse
+                    delay: 420
+                    text: I18n.t("Return to text input")
+                    padding: 6
+                    leftPadding: 8
+                    rightPadding: 8
+                    contentItem: Text {
+                        text: dismissScreenshotTip.text
+                        color: ThemeColors.foreground
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                    background: Rectangle {
+                        color: ThemeColors.tooltipBg
+                        radius: 6
+                        border.width: 1
+                        border.color: ThemeColors.tooltipBorder
+                    }
+                }
             }
         }
         ToolIconButton {
@@ -379,6 +575,80 @@ Item {
             dangerHover: true
             text: I18n.t("Stop")
             onClicked: session.stop()
+        }
+    }
+
+    Timer {
+        id: previewHoverTimer
+        interval: 180
+        onTriggered: if (previewAreaHover.hovered && root.hasPreview) root.openScreenshotPreview(false)
+    }
+
+    Timer {
+        id: previewCloseTimer
+        interval: 220
+        onTriggered: {
+            if (!previewAreaHover.hovered && !screenshotPreviewWindow.hovered && !root.previewPinned) {
+                screenshotPreviewWindow.closePreview()
+            }
+        }
+    }
+
+    ScreenshotPreviewWindow {
+        id: screenshotPreviewWindow
+        hostWindow: root.Window.window
+        imageSource: root.previewImageUrl
+        naturalPixelSize: screenshotPreview.imageSize
+        sourceImage: session.preview
+        pinned: root.previewPinned
+        onHoveredChanged: root.syncPreviewHoverState()
+        onPinRequested: root.previewPinned = true
+        onPinToggled: root.previewPinned = !root.previewPinned
+        onDismissRequested: root.closeScreenshotPreview()
+    }
+
+    // Wayland fallback for hover-peek (Wayland clients cannot position
+    // independent floating windows at explicit coordinates; clicking the
+    // thumbnail still opens the full-size transient ScreenshotPreviewWindow).
+    Popup {
+        id: screenshotHoverPreview
+        visible: false
+        x: Math.max(10, Math.min(root.width - width - 10, (root.width - width) / 2))
+        y: header.height + 6
+        padding: 6
+        modal: false
+        dim: false
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        readonly property real maxW: Math.min(root.width - 28, 420)
+        readonly property real maxH: Math.max(80, Math.min(root.height - header.height - 24, 260))
+
+        background: Rectangle {
+            radius: 10
+            color: ThemeColors.surfaceElevated
+            border.width: 1
+            border.color: ThemeColors.popupBorder
+        }
+
+        contentItem: Item {
+            readonly property real naturalW: screenshotPreview.imageSize.width > 0
+                ? screenshotPreview.imageSize.width / Screen.devicePixelRatio : 160
+            readonly property real naturalH: screenshotPreview.imageSize.height > 0
+                ? screenshotPreview.imageSize.height / Screen.devicePixelRatio : 90
+            readonly property real scaleFactor: Math.min(1, screenshotHoverPreview.maxW / naturalW, screenshotHoverPreview.maxH / naturalH)
+            implicitWidth: Math.max(48, Math.round(naturalW * scaleFactor))
+            implicitHeight: Math.max(24, Math.round(naturalH * scaleFactor))
+
+            Image {
+                id: hoverPreviewImage
+                anchors.fill: parent
+                source: screenshotHoverPreview.opened ? root.previewImageUrl : ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+                asynchronous: true
+                cache: false
+            }
         }
     }
 

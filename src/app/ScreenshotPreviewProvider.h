@@ -8,30 +8,38 @@
 #include <QSize>
 #include <QUrl>
 
-// Toolbar thumbnail for a vision session. TranslationSession retains the
+// Preview image store for a vision session. TranslationSession retains the
 // original image for translation and retries, independent of this display copy.
 //
 // Two objects because QQuickImageProvider is not a QObject (and already brings
 // its own base): `ScreenshotPreviewStore` is the QML-facing context property
-// (`screenshotPreview.publish(image)`) holding the latest image, and the
-// provider serves it to `Image { source: "image://transai-screenshot/<id>" }` on
-// the scene-graph thread — hence the mutex.
+// (`screenshotPreview.publish(image)`) holding a high-resolution display copy,
+// and the provider serves downscaled thumbnails or full-detail previews to
+// `Image { source: "image://transai-screenshot/<id>" }` on the scene-graph
+// thread — hence the mutex.
 class ScreenshotPreviewStore : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QSize imageSize READ imageSize NOTIFY imageChanged)
 
 public:
     explicit ScreenshotPreviewStore(QObject* parent = nullptr);
 
-    // Stores a downscaled copy of `image` and returns a fresh URL for it. A new
-    // id per call matters: QML caches images by URL, so reusing one would show
-    // the previous screenshot.
+    // Stores a display-bounded copy of `image` and returns a fresh URL for it.
+    // A new id per call matters: QML caches images by URL, so reusing one would
+    // show the previous screenshot.
     Q_INVOKABLE QUrl publish(const QImage& image);
+    Q_INVOKABLE void clear();
 
     QImage image() const;
+    QSize imageSize() const;
+
+signals:
+    void imageChanged();
 
 private:
-    // 50 x 18 logical pixels, allowing up to 4x display scaling.
-    static constexpr QSize kThumbnailBounds{200, 72};
+    // High-resolution cap so full-size floating previews and zoom stay crisp
+    // while preventing unbounded memory use on multi-monitor captures.
+    static constexpr QSize kMaxPreviewBounds{2560, 2560};
 
     mutable QMutex m_mutex;
     QImage m_image;

@@ -2,10 +2,10 @@
 #define WINDOWDISMISSHELPER_H
 
 #include <QObject>
+#include <QPointer>
 #include <QWindow>
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
-#include <QPointer>
 #endif
 
 // Decides whether a window deactivation should auto-hide the main window.
@@ -36,6 +36,7 @@ class WindowDismissHelper : public QObject
     Q_PROPERTY(bool nativeGlass READ nativeGlass NOTIFY nativeGlassChanged)
     Q_PROPERTY(bool systemSizing READ systemSizing NOTIFY systemSizingChanged)
     Q_PROPERTY(bool followCursorSupported READ followCursorSupported CONSTANT)
+    Q_PROPERTY(bool floatingWindowPositioningSupported READ floatingWindowPositioningSupported CONSTANT)
 
 public:
     explicit WindowDismissHelper(QObject *parent = nullptr);
@@ -45,6 +46,7 @@ public:
     bool nativeGlass() const { return m_nativeGlass; }
     bool systemSizing() const { return m_systemSizing; }
     bool followCursorSupported() const;
+    bool floatingWindowPositioningSupported() const;
 
     // msecsSincePointerLeave: milliseconds since the pointer last left the
     // window surface, or -1 when it has not left since the window was shown.
@@ -54,10 +56,15 @@ public:
     Q_INVOKABLE QPoint computeNearCursorPosition(const QPoint &cursorPos,
                                                  const QSize &windowSize,
                                                  const QRect &availableArea) const;
+    Q_INVOKABLE QRect computePreviewWindowGeometry(const QRect &hostGeometry,
+                                                   const QSize &imageDipSize,
+                                                   const QRect &availableArea,
+                                                   int chromePadding = 8) const;
     Q_INVOKABLE QRect availableGeometry(QWindow *window) const;
     Q_INVOKABLE void setWindowGeometry(QWindow *window, const QRect &geometry) const;
     // Apply the native backdrop on show and after flags change.
     Q_INVOKABLE void applyFramelessWindowStyle(QWindow *window);
+    Q_INVOKABLE void applyAuxiliaryWindowStyle(QWindow *window) const;
 
     // --- Click-outside correlation for the evdev GlobalClickMonitor path ---
     // The evdev press only tells us a physical click happened; whether it
@@ -66,6 +73,7 @@ public:
     // Popup.Item captures hover while open, so clicks landing on an
     // in-window dropdown report hovered=false at the window root.
     void trackWindow(QWindow *window);
+    Q_INVOKABLE void trackAuxiliaryWindow(QWindow *window);
     // Milliseconds since the last press delivered to the tracked window,
     // or -1 when no press has been observed. QML defers the hide decision
     // briefly after an evdev press (evdev usually wins the race against the
@@ -85,6 +93,7 @@ private:
     bool m_usesNativeBorder = false;
     bool m_nativeGlass = false;
     bool m_systemSizing = false;
+    QPointer<QWindow> m_mainWindow;
 #ifdef Q_OS_WIN
     QPointer<QWindow> m_trackedWindow;
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;

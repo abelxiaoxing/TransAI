@@ -102,7 +102,8 @@ Window {
     }
 
     function tryAutoHide() {
-        if (mainWindow.active || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
+        if (mainWindow.active || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide
+            || appView.previewWindowActive) {
             return
         }
         var sinceLeave = lastPointerLeaveMs < 0 ? -1 : Date.now() - lastPointerLeaveMs
@@ -371,7 +372,8 @@ Window {
                 mainWindow.usingSystemResize = false
                 mainWindow.manualResizeEdges = 0
             }
-            if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
+            if (!mainWindow.visible || windowHover.hovered || appView.previewWindowHovered
+                || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
                 return
             }
             outsideClickCheckTimer.restart()
@@ -383,7 +385,8 @@ Window {
         interval: 120
         repeat: false
         onTriggered: {
-            if (!mainWindow.visible || windowHover.hovered || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
+            if (!mainWindow.visible || windowHover.hovered || appView.previewWindowHovered
+                || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
                 return
             }
             const sincePress = windowDismiss.msecsSinceLastWindowPress()

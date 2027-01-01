@@ -59,8 +59,10 @@ public:
     bool supported() const { return true; }
     bool capturing() const { return false; }
     QString copied;
+    QImage copiedImage;
     QMap<QString, QString> bindings;
     Q_INVOKABLE void setText(const QString& text) { copied = text; }
+    Q_INVOKABLE void setImage(const QImage& img) { copiedImage = img; }
     Q_INVOKABLE bool registerShortcut(const QString& action, const QString& chord) {
         bindings.insert(action, chord);
         return true;
@@ -396,13 +398,74 @@ private slots:
         QCOMPARE(QImage::fromData(QByteArray::fromBase64(dataUrl.section(',', 1).toLatin1())).size(), captureSize);
         QCOMPARE(server.receivedBodies[1], server.receivedBodies[0]);
         QVERIFY(!server.receivedBodies[1].contains(draft.toUtf8()));
-        page.click(preview);
+        auto* dismissBtn = item("dismissScreenshotBtn");
+        QVERIFY(dismissBtn && dismissBtn->isVisible());
+        page.click(dismissBtn);
         QTRY_VERIFY(page.text(draft));
         QVERIFY(input->isVisible() && !preview->isVisible());
         QCOMPARE(result->y(), input->y() + input->height());
         page.click(qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("transBtn")));
         QTRY_VERIFY(page.text("draft translation"));
         QVERIFY(server.receivedBodies.last().contains(draft.toUtf8()));
+    }
+
+    void floatingPreviewWindowOpensHighResPinsAndDismisses() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("translated screenshot");
+        Page page;
+        page.view.resize(480, Setting::kMinWindowHeight);
+        page.openTranslator(server);
+        const QString draft = "draft before screenshot";
+        page.root()->setProperty("inputText", draft);
+
+        QImage image(1280, 720, QImage::Format_RGB32);
+        image.fill(Qt::darkBlue);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startScreenshotTranslation", Q_ARG(QVariant, image)));
+        QTRY_VERIFY(page.text("translated screenshot"));
+
+        // Store keeps full high-res display dimensions instead of crushing to 200x72.
+        QCOMPARE(page.images.imageSize(), QSize(1280, 720));
+
+        auto* ctx = qmlContext(page.root());
+        auto* previewBtn = qobject_cast<QQuickItem*>(ctx->objectForName("screenshotPreviewBtn"));
+        auto* dismissBtn = qobject_cast<QQuickItem*>(ctx->objectForName("dismissScreenshotBtn"));
+        auto* previewWindow = qobject_cast<QQuickWindow*>(ctx->objectForName("screenshotPreviewWindow"));
+        QVERIFY(previewBtn && dismissBtn && previewWindow);
+        QVERIFY(!previewWindow->isVisible());
+
+        // Clicking the thumbnail opens and pins the independent floating preview
+        // window at a genuinely large readable size exceeding the compact host height.
+        page.click(previewBtn);
+        QTRY_VERIFY(previewWindow->isVisible());
+        QVERIFY(page.root()->property("previewPinned").toBool());
+        QVERIFY2(previewWindow->width() >= 320 && previewWindow->height() > Setting::kMinWindowHeight,
+                 qPrintable(QStringLiteral("preview window too small: %1x%2")
+                                .arg(previewWindow->width()).arg(previewWindow->height())));
+
+        // Clicking the thumbnail a second time toggles the pinned preview closed.
+        page.click(previewBtn);
+        QTRY_VERIFY(!previewWindow->isVisible());
+        QVERIFY(!page.root()->property("previewPinned").toBool());
+        QVERIFY(page.root()->property("hasPreview").toBool());
+
+        // Re-opening and dismissing popups (Esc path) closes only the preview window.
+        page.click(previewBtn);
+        QTRY_VERIFY(previewWindow->isVisible());
+        QVariant dismissed;
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "dismissPopups", Q_RETURN_ARG(QVariant, dismissed)));
+        QCOMPARE(dismissed.toBool(), true);
+        QTRY_VERIFY(!previewWindow->isVisible());
+        QVERIFY(page.root()->property("hasPreview").toBool());
+
+        // Re-opening and clicking the split close button closes the preview and
+        // restores the preserved text draft.
+        page.click(previewBtn);
+        QTRY_VERIFY(previewWindow->isVisible());
+        page.click(dismissBtn);
+        QTRY_VERIFY(!previewWindow->isVisible());
+        QVERIFY(!page.root()->property("hasPreview").toBool());
+        QTRY_VERIFY(page.text(draft));
     }
 
     void partialResultIsVisibleButNotCached() {

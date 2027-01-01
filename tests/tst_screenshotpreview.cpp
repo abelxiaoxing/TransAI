@@ -18,7 +18,8 @@ class TestScreenshotPreview : public QObject {
 private slots:
     void publishesUniqueUrls();
     void servesLatestImage();
-    void boundsBothThumbnailDimensions();
+    void preservesHighResAndBoundsOversizedCaptures();
+    void clearResetsStoredImage();
     void downscalesButNeverUpscales();
     void returnsNullBeforeAnyPublish();
 };
@@ -58,29 +59,56 @@ void TestScreenshotPreview::servesLatestImage() {
     QCOMPARE(size, QSize(200, 30));
 }
 
-void TestScreenshotPreview::boundsBothThumbnailDimensions() {
+void TestScreenshotPreview::preservesHighResAndBoundsOversizedCaptures() {
     ScreenshotPreviewStore store;
-    store.publish(solidImage(1000, 100));
-    QCOMPARE(store.image().size(), QSize(200, 20));
-    store.publish(solidImage(100, 900));
-    QCOMPARE(store.image().size(), QSize(8, 72));
+    QSignalSpy changed(&store, &ScreenshotPreviewStore::imageChanged);
+
+    store.publish(solidImage(1280, 720));
+    QCOMPARE(store.image().size(), QSize(1280, 720));
+    QCOMPARE(store.imageSize(), QSize(1280, 720));
+
+    store.publish(solidImage(5120, 1280));
+    QCOMPARE(store.image().size(), QSize(2560, 640));
+    QCOMPARE(store.imageSize(), QSize(2560, 640));
+
+    store.publish(solidImage(1280, 5120));
+    QCOMPARE(store.image().size(), QSize(640, 2560));
+
     store.publish(solidImage(16, 12));
     QCOMPARE(store.image().size(), QSize(16, 12));
+    QCOMPARE(changed.size(), 4);
+}
+
+void TestScreenshotPreview::clearResetsStoredImage() {
+    ScreenshotPreviewStore store;
+    QSignalSpy changed(&store, &ScreenshotPreviewStore::imageChanged);
+
+    store.publish(solidImage(640, 360));
+    QCOMPARE(store.imageSize(), QSize(640, 360));
+
+    store.clear();
+    QVERIFY(store.image().isNull());
+    QCOMPARE(store.imageSize(), QSize(0, 0));
+    QCOMPARE(changed.size(), 2);
+
+    // Clearing when already empty is a no-op.
+    store.clear();
+    QCOMPARE(changed.size(), 2);
 }
 
 void TestScreenshotPreview::downscalesButNeverUpscales() {
     ScreenshotPreviewStore store;
-    store.publish(solidImage(120, 60));
+    store.publish(solidImage(1200, 600));
 
     ScreenshotPreviewProvider provider(&store);
     QSize size;
     const QImage small = provider.requestImage(QStringLiteral("1"), &size, QSize(100, 100));
     QCOMPARE(small.size(), QSize(100, 50));  // aspect ratio kept
-    QCOMPARE(size, QSize(120, 60));  // stored size reported, not the scaled one
-    QCOMPARE(provider.requestImage(QStringLiteral("1"), &size, QSize(200, 20)).size(), QSize(40, 20));
+    QCOMPARE(size, QSize(1200, 600));  // stored size reported, not the scaled one
+    QCOMPARE(provider.requestImage(QStringLiteral("1"), &size, QSize(88, 36)).size(), QSize(72, 36));
 
     const QImage big = provider.requestImage(QStringLiteral("1"), &size, QSize(2000, 2000));
-    QCOMPARE(big.size(), QSize(120, 60));  // never upscaled
+    QCOMPARE(big.size(), QSize(1200, 600));  // never upscaled
 }
 
 void TestScreenshotPreview::returnsNullBeforeAnyPublish() {
