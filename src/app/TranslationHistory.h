@@ -36,6 +36,7 @@ public:
                               const QString& result, const QString& targetLanguage);
     // On failure keep the entries visible and retryable, not merely erased from RAM.
     Q_INVOKABLE bool clear();
+    Q_INVOKABLE bool removeAt(int index);
 
     // Cache lookup for repeated requests: returns the stored result whose
     // source text (compared after trimming) and target language are identical,

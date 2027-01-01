@@ -19,6 +19,7 @@ private slots:
     void blankResultsIgnored();
     void capacityCapped();
     void clearEmpties();
+    void removeAtDeletesSingleEntry();
     void failedClearKeepsEntries();
     void screenshotEntriesHaveEmptySource();
     void findCachedResultMatchesIdenticalRequest();
@@ -84,6 +85,24 @@ void TestTranslationHistory::clearEmpties()
 
     TranslationHistory reloaded;
     QCOMPARE(reloaded.entries().size(), 0);
+}
+
+void TestTranslationHistory::removeAtDeletesSingleEntry()
+{
+    TranslationHistory history;
+    history.clear();
+    history.addEntry(QStringLiteral("text"), QStringLiteral("first"), QStringLiteral("1"), QStringLiteral("English"));
+    history.addEntry(QStringLiteral("text"), QStringLiteral("second"), QStringLiteral("2"), QStringLiteral("English"));
+    QCOMPARE(history.entries().size(), 2);
+    QVERIFY(!history.removeAt(-1));
+    QVERIFY(!history.removeAt(2));
+    // Newest first: index 0 is "second", index 1 is "first".
+    QVERIFY(history.removeAt(0));
+    QCOMPARE(history.entries().size(), 1);
+    QCOMPARE(history.entries().first().toMap().value(QStringLiteral("source")).toString(),
+             QStringLiteral("first"));
+    QCOMPARE(TranslationHistory().entries().size(), 1);
+    history.clear();
 }
 
 void TestTranslationHistory::failedClearKeepsEntries()

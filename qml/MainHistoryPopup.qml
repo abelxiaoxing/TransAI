@@ -9,12 +9,51 @@ Popup {
 
     signal entryActivated(var entry)
     property bool clearFailed: false
+    property bool confirmingClear: false
     property string searchQuery: ""
     property int selectedIndex: -1
     // Timestamp of the last close so clicking the toggle button while open
     // (which closes on press via CloseOnPressOutside) does not immediately
     // re-open the popup on release.
     property double closedAt: 0
+
+    function formatRelativeTime(isoString) {
+        if (!isoString) return ""
+        const parsed = Date.parse(isoString)
+        if (isNaN(parsed)) return ""
+        const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000))
+        if (diffSec < 60) return I18n.t("Just now")
+        const diffMin = Math.floor(diffSec / 60)
+        if (diffMin < 60) return I18n.t("%1m ago", diffMin)
+        const diffHour = Math.floor(diffMin / 60)
+        if (diffHour < 24) return I18n.t("%1h ago", diffHour)
+        const diffDay = Math.floor(diffHour / 24)
+        if (diffDay === 1) return I18n.t("Yesterday")
+        if (diffDay < 7) return I18n.t("%1d ago", diffDay)
+        const d = new Date(parsed)
+        const mm = String(d.getMonth() + 1).padStart(2, "0")
+        const dd = String(d.getDate()).padStart(2, "0")
+        return mm + "-" + dd
+    }
+
+    function removeEntry(entry) {
+        const idx = translationHistory.entries.indexOf(entry)
+        if (idx >= 0) {
+            translationHistory.removeAt(idx)
+        }
+    }
+
+    function removeSelected() {
+        if (selectedIndex >= 0 && selectedIndex < filteredEntries.length) {
+            removeEntry(filteredEntries[selectedIndex])
+        }
+    }
+
+    Timer {
+        id: clearConfirmResetTimer
+        interval: 3000
+        onTriggered: popup.confirmingClear = false
+    }
 
     readonly property var filteredEntries: {
         const all = translationHistory.entries
@@ -62,6 +101,8 @@ Popup {
 
     onClosed: {
         clearFailed = false
+        confirmingClear = false
+        clearConfirmResetTimer.stop()
         searchQuery = ""
         searchInput.text = ""
         selectedIndex = -1
@@ -87,6 +128,22 @@ Popup {
         color: ThemeColors.surfaceElevated
         border.width: 1
         border.color: ThemeColors.popupBorder
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: parent.radius
+            anchors.rightMargin: parent.radius
+            height: 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.18; color: ThemeColors.glassGlint }
+                GradientStop { position: 0.72; color: ThemeColors.hairline }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
     }
 
     contentItem: Column {
@@ -103,6 +160,9 @@ Popup {
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 popup.activateSelected()
+                event.accepted = true
+            } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
+                popup.removeSelected()
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape) {
                 popup.close()
@@ -132,16 +192,18 @@ Popup {
                 height: 22
                 width: clearText.implicitWidth + 14
                 radius: 6
-                color: clearArea.containsMouse ? ThemeColors.errorBg : "transparent"
+                color: popup.confirmingClear || clearArea.containsMouse ? ThemeColors.errorBg : "transparent"
+                border.width: popup.confirmingClear ? 1 : 0
+                border.color: ThemeColors.errorBorder
                 Accessible.role: Accessible.Button
-                Accessible.name: I18n.t("Clear")
+                Accessible.name: popup.confirmingClear ? I18n.t("Confirm clear?") : I18n.t("Clear")
                 Accessible.onPressAction: clearArea.clicked(null)
 
                 Text {
                     id: clearText
                     anchors.centerIn: parent
-                    text: I18n.t("Clear")
-                    color: clearArea.containsMouse ? ThemeColors.error : ThemeColors.mutedForeground
+                    text: popup.confirmingClear ? I18n.t("Confirm clear?") : I18n.t("Clear")
+                    color: popup.confirmingClear || clearArea.containsMouse ? ThemeColors.error : ThemeColors.mutedForeground
                     font.pixelSize: 12
                     font.weight: Font.Medium
                 }
@@ -151,7 +213,16 @@ Popup {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: popup.clearFailed = !translationHistory.clear()
+                    onClicked: {
+                        if (!popup.confirmingClear) {
+                            popup.confirmingClear = true
+                            clearConfirmResetTimer.restart()
+                            return
+                        }
+                        clearConfirmResetTimer.stop()
+                        popup.confirmingClear = false
+                        popup.clearFailed = !translationHistory.clear()
+                    }
                 }
             }
         }
@@ -268,6 +339,7 @@ Popup {
                 required property int index
                 required property var modelData
                 readonly property bool isHighlighted: entryArea.containsMouse || copyItemArea.containsMouse
+                                                      || deleteItemArea.containsMouse
                                                       || popup.selectedIndex === index
                 width: entryList.width
                 height: entryColumn.implicitHeight + 16
@@ -301,8 +373,8 @@ Popup {
 
                         Row {
                             anchors.left: parent.left
-                            anchors.right: langTag.visible ? langTag.left : parent.right
-                            anchors.rightMargin: langTag.visible ? 6 : 0
+                            anchors.right: metaTags.visible ? metaTags.left : parent.right
+                            anchors.rightMargin: metaTags.visible ? 6 : 0
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 5
 
@@ -330,20 +402,34 @@ Popup {
                             }
                         }
 
-                        Text {
-                            id: langTag
+                        Row {
+                            id: metaTags
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: text.length > 0 && !quickCopyBtn.visible
-                            text: entryCard.modelData.targetLanguage || ""
-                            color: ThemeColors.subtleForeground
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
+                            visible: !itemActionsRow.visible
+                            spacing: 6
+
+                            Text {
+                                id: timeTag
+                                visible: text.length > 0
+                                text: popup.formatRelativeTime(entryCard.modelData.timestamp)
+                                color: ThemeColors.subtleForeground
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                id: langTag
+                                visible: text.length > 0
+                                text: entryCard.modelData.targetLanguage || ""
+                                color: ThemeColors.subtleForeground
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                            }
                         }
                     }
 
                     Text {
-                        width: quickCopyBtn.visible ? parent.width - 28 : parent.width
+                        width: itemActionsRow.visible ? parent.width - 56 : parent.width
                         elide: Text.ElideRight
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
@@ -354,46 +440,80 @@ Popup {
                     }
                 }
 
-                Rectangle {
-                    id: quickCopyBtn
+                Row {
+                    id: itemActionsRow
                     visible: entryCard.isHighlighted || itemCopyFeedback.running
                     anchors.right: parent.right
                     anchors.rightMargin: 7
                     anchors.top: parent.top
                     anchors.topMargin: 7
-                    width: 24
-                    height: 24
-                    radius: 6
-                    color: itemCopyFeedback.running ? Qt.alpha(ThemeColors.success, 0.16)
-                         : copyItemArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg
-                    border.width: 1
-                    border.color: itemCopyFeedback.running ? Qt.alpha(ThemeColors.success, 0.4)
-                                : copyItemArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder
-                    Accessible.role: Accessible.Button
-                    Accessible.name: I18n.t("Copy translation")
-                    Accessible.onPressAction: copyItemArea.clicked(null)
+                    spacing: 4
 
-                    VectorIcon {
-                        anchors.centerIn: parent
-                        width: 12
-                        height: 12
-                        name: itemCopyFeedback.running ? "check" : "copy"
-                        color: itemCopyFeedback.running ? ThemeColors.success
-                             : copyItemArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
+                    Rectangle {
+                        id: quickCopyBtn
+                        width: 24
+                        height: 24
+                        radius: 6
+                        color: itemCopyFeedback.running ? Qt.alpha(ThemeColors.success, 0.16)
+                             : copyItemArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg
+                        border.width: 1
+                        border.color: itemCopyFeedback.running ? Qt.alpha(ThemeColors.success, 0.4)
+                                    : copyItemArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder
+                        Accessible.role: Accessible.Button
+                        Accessible.name: I18n.t("Copy translation")
+                        Accessible.onPressAction: copyItemArea.clicked(null)
+
+                        VectorIcon {
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 12
+                            name: itemCopyFeedback.running ? "check" : "copy"
+                            color: itemCopyFeedback.running ? ThemeColors.success
+                                 : copyItemArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
+                        }
+
+                        MouseArea {
+                            id: copyItemArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                clipboard.setText(entryCard.modelData.result)
+                                itemCopyFeedback.restart()
+                            }
+                        }
+
+                        Timer { id: itemCopyFeedback; interval: 1200 }
                     }
 
-                    MouseArea {
-                        id: copyItemArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            clipboard.setText(entryCard.modelData.result)
-                            itemCopyFeedback.restart()
+                    Rectangle {
+                        id: deleteItemBtn
+                        width: 24
+                        height: 24
+                        radius: 6
+                        color: deleteItemArea.containsMouse ? ThemeColors.errorBg : ThemeColors.chipBg
+                        border.width: 1
+                        border.color: deleteItemArea.containsMouse ? ThemeColors.errorBorder : ThemeColors.chipBorder
+                        Accessible.role: Accessible.Button
+                        Accessible.name: I18n.t("Delete entry")
+                        Accessible.onPressAction: deleteItemArea.clicked(null)
+
+                        VectorIcon {
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 12
+                            name: "trash"
+                            color: deleteItemArea.containsMouse ? ThemeColors.error : ThemeColors.mutedForeground
+                        }
+
+                        MouseArea {
+                            id: deleteItemArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: popup.removeEntry(entryCard.modelData)
                         }
                     }
-
-                    Timer { id: itemCopyFeedback; interval: 1200 }
                 }
             }
         }

@@ -70,6 +70,21 @@ bool TranslationHistory::clear()
     return true;
 }
 
+bool TranslationHistory::removeAt(int index)
+{
+    if (index < 0 || index >= m_entries.size()) {
+        return false;
+    }
+    QVariantList updated = m_entries;
+    updated.removeAt(index);
+    if (!save(updated)) {
+        return false;
+    }
+    m_entries = std::move(updated);
+    emit entriesChanged();
+    return true;
+}
+
 QString TranslationHistory::findCachedResult(const QString& source,
                                              const QString& targetLanguage) const
 {

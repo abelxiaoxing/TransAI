@@ -296,6 +296,56 @@ Canvas {
             ctx.quadraticCurveTo(18.8, 19.5, 18.8, 18.2)
             ctx.lineTo(18.8, 17.0)
             ctx.stroke()
+        } else if (name === "swap") {
+            // Two opposing vertical arrows (swap / reverse translate).
+            ctx.beginPath()
+            ctx.moveTo(8.0, 5.5)
+            ctx.lineTo(8.0, 18.5)
+            ctx.moveTo(4.8, 8.8)
+            ctx.lineTo(8.0, 5.5)
+            ctx.lineTo(11.2, 8.8)
+
+            ctx.moveTo(16.0, 18.5)
+            ctx.lineTo(16.0, 5.5)
+            ctx.moveTo(12.8, 15.2)
+            ctx.lineTo(16.0, 18.5)
+            ctx.lineTo(19.2, 15.2)
+            ctx.stroke()
+        } else if (name === "trash") {
+            ctx.beginPath()
+            ctx.moveTo(4.8, 7.0)
+            ctx.lineTo(19.2, 7.0)
+            ctx.moveTo(9.2, 7.0)
+            ctx.lineTo(9.6, 4.8)
+            ctx.lineTo(14.4, 4.8)
+            ctx.lineTo(14.8, 7.0)
+            ctx.stroke()
+
+            ctx.beginPath()
+            ctx.moveTo(6.8, 7.0)
+            ctx.lineTo(7.6, 18.4)
+            ctx.quadraticCurveTo(7.7, 19.6, 8.9, 19.6)
+            ctx.lineTo(15.1, 19.6)
+            ctx.quadraticCurveTo(16.3, 19.6, 16.4, 18.4)
+            ctx.lineTo(17.2, 7.0)
+            ctx.stroke()
+
+            ctx.beginPath()
+            ctx.moveTo(10.3, 10.6)
+            ctx.lineTo(10.5, 16.2)
+            ctx.moveTo(13.7, 10.6)
+            ctx.lineTo(13.5, 16.2)
+            ctx.stroke()
+        } else if (name === "text") {
+            // Document text lines (OCR extract text).
+            ctx.beginPath()
+            ctx.moveTo(5.0, 6.5)
+            ctx.lineTo(19.0, 6.5)
+            ctx.moveTo(5.0, 12.0)
+            ctx.lineTo(16.5, 12.0)
+            ctx.moveTo(5.0, 17.5)
+            ctx.lineTo(13.0, 17.5)
+            ctx.stroke()
         }
 
         ctx.restore()
