@@ -17,6 +17,7 @@ Window {
     property string imageDataUrl: ""
     property int previewWidth: 0
     property int previewHeight: 0
+    property string captureMode: "translate-screenshot"
 
     signal accepted(int idx, int x, int y, int w, int h)
     signal canceled()
@@ -123,7 +124,7 @@ Window {
             }
         }
 
-        // Top-center usage hint.
+        // Top-center usage hint (fades out while dragging so top-center text is unobstructed).
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
@@ -134,11 +135,15 @@ Window {
             border.color: ThemeColors.borderStrong
             width: hintText.implicitWidth + 24
             height: hintText.implicitHeight + 12
+            opacity: dragArea.dragging ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: 120 } }
 
             Text {
                 id: hintText
                 anchors.centerIn: parent
-                text: I18n.t("Drag to select a region · Esc or right-click to cancel")
+                text: overlay.captureMode === "extract-text"
+                    ? I18n.t("Extract text · Drag to select · Esc or right-click to cancel")
+                    : I18n.t("Translate screenshot · Drag to select · Esc or right-click to cancel")
                 color: ThemeColors.foreground
                 font.pixelSize: 13
                 font.weight: Font.Medium
@@ -146,6 +151,7 @@ Window {
         }
 
         MouseArea {
+            id: dragArea
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             cursorShape: Qt.CrossCursor

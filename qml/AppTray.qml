@@ -3,23 +3,30 @@ import Qt.labs.platform
 
 SystemTrayIcon {
     id: tray
+    property bool hotkeysSupported: true
     visible: true
     icon.source: Qt.platform.os === "macos" ? "qrc:///res/tray.png" : "qrc:///res/tray-color.png"
     signal command(string name)
     signal checkForUpdates()
     signal quitRequested()
 
+    function labelWithShortcut(label, shortcut) {
+        return tray.hotkeysSupported && shortcut && shortcut.length > 0
+            ? (label + " (" + shortcut + ")")
+            : label
+    }
+
     menu: Menu {
         MenuItem {
-            text: I18n.t("Translate selection")
+            text: tray.labelWithShortcut(I18n.t("Translate selection"), setting.shortCut)
             onTriggered: tray.command("translate-selection")
         }
         MenuItem {
-            text: I18n.t("Translate screenshot")
+            text: tray.labelWithShortcut(I18n.t("Translate screenshot"), setting.screenshotShortCut)
             onTriggered: tray.command("translate-screenshot")
         }
         MenuItem {
-            text: I18n.t("Extract text")
+            text: tray.labelWithShortcut(I18n.t("Extract text"), setting.extractTextShortCut)
             onTriggered: tray.command("extract-text")
         }
         MenuItem {

@@ -143,6 +143,7 @@ Window {
                 imageDataUrl: infos[i].dataUrl,
                 previewWidth: infos[i].previewWidth,
                 previewHeight: infos[i].previewHeight,
+                captureMode: mainWindow.captureCommand,
                 screen: screens[infos[i].screenIndex]
             })
             if (!overlay) {
@@ -582,6 +583,7 @@ Window {
         Loader {
             active: !["offscreen", "minimal", "dummy"].includes(Qt.platform.pluginName)
             sourceComponent: AppTray {
+                hotkeysSupported: shortcutManager.hotkeysSupported
                 onCommand: name => mainWindow.handleApplicationCommand(name)
                 onCheckForUpdates: {
                     mainWindow.openSettings()

@@ -118,6 +118,8 @@ QtObject {
         // Screenshot translation card
         "Screenshot Translation": "截图翻译",
         "Drag to select a region · Esc or right-click to cancel": "拖拽框选截图区域 · Esc 或右键取消",
+        "Translate screenshot · Drag to select · Esc or right-click to cancel": "截图翻译 · 拖拽框选区域 · Esc 或右键取消",
+        "Extract text · Drag to select · Esc or right-click to cancel": "截图识字 · 拖拽框选区域 · Esc 或右键取消",
         "Screen capture is not available on this platform": "当前平台无法截取屏幕",
         "VISION MODEL": "视觉模型",
         "Follow current model": "跟随当前模型",
