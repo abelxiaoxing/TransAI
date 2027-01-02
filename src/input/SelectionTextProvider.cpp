@@ -45,6 +45,7 @@ static_assert(WindowsSelectionFallbackPolicy::kCfUnicodeText == CF_UNICODETEXT);
 static_assert(WindowsSelectionFallbackPolicy::kCfHdrop == CF_HDROP);
 static_assert(WindowsSelectionFallbackPolicy::kCfLocale == CF_LOCALE);
 static_assert(WindowsSelectionFallbackPolicy::kCfDibV5 == CF_DIBV5);
+static_assert(WindowsSelectionFallbackPolicy::kVkInsert == VK_INSERT);
 static_assert(WindowsSelectionFallbackPolicy::kVkLShift == VK_LSHIFT);
 static_assert(WindowsSelectionFallbackPolicy::kVkRShift == VK_RSHIFT);
 static_assert(WindowsSelectionFallbackPolicy::kVkLControl == VK_LCONTROL);
@@ -58,6 +59,7 @@ constexpr qint64 kModifierReleaseTimeoutMs = 300;
 constexpr qint64 kSnapshotRetryTimeoutMs = 450;
 constexpr qint64 kClipboardWaitTimeoutMs = 350;
 constexpr qint64 kClipboardUnlockTimeoutMs = 450;
+constexpr int kMaxWarmUiaTargets = 128;
 constexpr SIZE_T kMaxClipboardFormatBytes = 64u * 1024u * 1024u;
 constexpr SIZE_T kMaxTotalClipboardBytes = 64u * 1024u * 1024u;
 
@@ -227,22 +229,97 @@ bool readUnicodeTextAndRestoreClipboard(HWND owner, const WindowsClipboardBackup
     return true;
 }
 
-bool isBlockedCopyFallbackTarget(HWND hwnd)
+QString windowClassName(HWND hwnd)
 {
-    DWORD targetPid = 0;
-    GetWindowThreadProcessId(hwnd, &targetPid);
-    if (targetPid == GetCurrentProcessId()) {
-        return true;
+    if (!hwnd) {
+        return {};
     }
     wchar_t className[128] = {};
     const int len = GetClassNameW(hwnd, className, static_cast<int>(std::size(className)));
-    if (len > 0 && WindowsSelectionFallbackPolicy::isBlockedCopyFallbackWindowClass(
-            QStringView(className, static_cast<qsizetype>(len)))) {
-        qDebug().noquote() << QStringLiteral("Skipping Ctrl+C fallback for terminal window class %1")
-                                  .arg(QString::fromWCharArray(className, len));
-        return true;
+    return len > 0 ? QString::fromWCharArray(className, len) : QString();
+}
+
+bool isCurrentProcessWindow(HWND hwnd)
+{
+    DWORD targetPid = 0;
+    GetWindowThreadProcessId(hwnd, &targetPid);
+    return targetPid == GetCurrentProcessId();
+}
+
+bool isCurrentProcessElevated()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) || !token) {
+        return false;
     }
-    return false;
+    const auto closeToken = qScopeGuard([token] { CloseHandle(token); });
+    TOKEN_ELEVATION elevation = {};
+    DWORD size = 0;
+    if (!GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size)) {
+        return false;
+    }
+    return elevation.TokenIsElevated != 0;
+}
+
+bool isTargetElevatedMismatch(HWND hwnd)
+{
+    if (!hwnd || isCurrentProcessElevated()) {
+        return false;
+    }
+    DWORD targetPid = 0;
+    GetWindowThreadProcessId(hwnd, &targetPid);
+    if (targetPid == 0 || targetPid == GetCurrentProcessId()) {
+        return false;
+    }
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, targetPid);
+    if (!process) {
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    }
+    const auto closeProc = qScopeGuard([process] { CloseHandle(process); });
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token) || !token) {
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    }
+    const auto closeToken = qScopeGuard([token] { CloseHandle(token); });
+    TOKEN_ELEVATION elevation = {};
+    DWORD size = 0;
+    if (!GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size)) {
+        return false;
+    }
+    return elevation.TokenIsElevated != 0;
+}
+
+WindowsSelectionFallbackPolicy::UiaProbeOutcome classifyFocusedSelection(const FocusedSelection& selection)
+{
+    if (!QStringView(selection.text).trimmed().isEmpty()) {
+        return WindowsSelectionFallbackPolicy::UiaProbeOutcome::Selected;
+    }
+    switch (selection.status) {
+    case FocusedSelectionStatus::Selected:
+    case FocusedSelectionStatus::EmptyTextPattern:
+        return WindowsSelectionFallbackPolicy::UiaProbeOutcome::EmptyTextPattern;
+    case FocusedSelectionStatus::NoTextPattern:
+        return WindowsSelectionFallbackPolicy::UiaProbeOutcome::NoTextPattern;
+    case FocusedSelectionStatus::TransientFailure:
+        return WindowsSelectionFallbackPolicy::UiaProbeOutcome::TransientFailure;
+    case FocusedSelectionStatus::BlockedOrPassword:
+    case FocusedSelectionStatus::PermissionRequired:
+        return WindowsSelectionFallbackPolicy::UiaProbeOutcome::BlockedOrPassword;
+    }
+    return WindowsSelectionFallbackPolicy::UiaProbeOutcome::EmptyTextPattern;
+}
+
+const char* chordName(WindowsSelectionFallbackPolicy::CopyFallbackChord chord)
+{
+    switch (chord) {
+    case WindowsSelectionFallbackPolicy::CopyFallbackChord::CtrlInsert:
+        return "ctrl+insert";
+    case WindowsSelectionFallbackPolicy::CopyFallbackChord::CtrlC:
+        return "ctrl+c";
+    case WindowsSelectionFallbackPolicy::CopyFallbackChord::None:
+        return "none";
+    }
+    return "none";
 }
 
 bool isKeyDown(int vk)
@@ -271,7 +348,7 @@ INPUT makeKeyInput(const WindowsSelectionFallbackPolicy::KeyStroke& stroke)
     return input;
 }
 
-bool sendCopyChord()
+bool sendCopyChord(WindowsSelectionFallbackPolicy::CopyFallbackChord chord)
 {
     QVector<std::uint16_t> pressedNonCtrl;
     pressedNonCtrl.reserve(6);
@@ -285,7 +362,10 @@ bool sendCopyChord()
             pressedNonCtrl.push_back(vk);
         }
     }
-    const auto sequence = WindowsSelectionFallbackPolicy::buildCopyChordSequence(pressedNonCtrl);
+    const auto sequence = WindowsSelectionFallbackPolicy::buildCopyChordSequence(pressedNonCtrl, chord);
+    if (sequence.isEmpty()) {
+        return false;
+    }
     QVector<INPUT> inputs;
     inputs.reserve(sequence.size());
     for (const auto& stroke : sequence) {
@@ -306,7 +386,9 @@ struct SelectionTextProvider::WindowsCopyState {
 
     quint64 request = 0;
     QString fallbackError;
+    QString targetClass;
     HWND targetWindow = nullptr;
+    WindowsSelectionFallbackPolicy::CopyFallbackChord chord = WindowsSelectionFallbackPolicy::CopyFallbackChord::CtrlC;
     Phase phase = Phase::WaitingForModifiers;
     DWORD seqBefore = 0;
     WindowsClipboardBackup backup;
@@ -330,6 +412,18 @@ SelectionTextProvider::SelectionTextProvider(QObject* parent)
 #ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
     m_winCopyTimer.setInterval(kCopyPollIntervalMs);
     connect(&m_winCopyTimer, &QTimer::timeout, this, &SelectionTextProvider::pollWindowsCopyFallback);
+    m_nativeRetryTimer.setSingleShot(true);
+    connect(&m_nativeRetryTimer, &QTimer::timeout, this, [this] {
+        if (m_activeRetryRequest != m_request || !m_activeTargetWindow) {
+            return;
+        }
+        if (reinterpret_cast<quintptr>(GetForegroundWindow()) != m_activeTargetWindow) {
+            m_nativeDeadline.stop();
+            finishRequest(m_request, {}, m_activeFallbackError);
+            return;
+        }
+        requestNativeSelectedText();
+    });
 #endif
 }
 
@@ -341,6 +435,19 @@ SelectionTextProvider::~SelectionTextProvider()
         DestroyWindow(reinterpret_cast<HWND>(m_clipboardOwnerWindow));
         m_clipboardOwnerWindow = 0;
     }
+#endif
+}
+
+void SelectionTextProvider::warmUp()
+{
+#ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
+    if (m_warmUpStarted) {
+        return;
+    }
+    m_warmUpStarted = true;
+    // Free function with no captured state: safe even if this object is
+    // destroyed before the worker finishes.
+    (void)QtConcurrent::run(warmUpFocusedSelection);
 #endif
 }
 
@@ -363,6 +470,16 @@ void SelectionTextProvider::requestSelectedText()
     }
 #ifdef TRANSAI_HAS_NATIVE_SELECTION
     if (platform == "windows" || platform == "cocoa") {
+#ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
+        HWND fg = GetForegroundWindow();
+        m_activeTargetWindow = reinterpret_cast<quintptr>(fg);
+        m_activeTargetClass = windowClassName(fg);
+        m_activeTargetWasCold = isTargetCold(m_activeTargetWindow);
+        m_activeUiaAttempts = 0;
+        m_activeFallbackError.clear();
+        m_activeRetryRequest = m_request;
+        m_requestElapsed.start();
+#endif
         m_nativeDeadline.start(); // includes time spent waiting behind an earlier lookup
         requestNativeSelectedText();
         return;
@@ -382,7 +499,9 @@ void SelectionTextProvider::requestNativeSelectedText()
     // UIA and AX can block on the focused app. Keep the slot occupied until
     // completion, even if cancelRequest() invalidates its result meanwhile.
 #ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
-    const quintptr targetWindow = reinterpret_cast<quintptr>(GetForegroundWindow());
+    const quintptr targetWindow = m_activeTargetWindow
+        ? m_activeTargetWindow
+        : reinterpret_cast<quintptr>(GetForegroundWindow());
 #endif
     m_nativeLookupInFlight = true;
     auto* watcher = new QFutureWatcher<FocusedSelection>(this);
@@ -398,19 +517,85 @@ void SelectionTextProvider::requestNativeSelectedText()
             m_nativeLookupPending = false;
             requestNativeSelectedText(); // fresh read for the latest request
         } else if (request == m_request) {
-            m_nativeDeadline.stop();
             const auto selection = watcher->result();
             if (selection.permissionRequired) {
+                m_nativeDeadline.stop();
                 emit selectedTextFailed(selection.error, true);
                 return;
             }
 #ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
-            if (selection.canFallbackToCopy && QStringView(selection.text).trimmed().isEmpty()) {
-                startWindowsCopyFallback(request, selection.error, targetWindow);
+            using namespace WindowsSelectionFallbackPolicy;
+            const UiaProbeOutcome outcome = classifyFocusedSelection(selection);
+            ++m_activeUiaAttempts;
+            HWND targetHwnd = reinterpret_cast<HWND>(targetWindow);
+
+            if (outcome == UiaProbeOutcome::Selected) {
+                m_nativeDeadline.stop();
+                markTargetWarm(targetWindow);
+                qDebug().noquote() << QStringLiteral("Selection lookup: class=%1 route=%2 elapsed=%3ms")
+                                          .arg(m_activeTargetClass,
+                                               m_activeUiaAttempts > 1
+                                                   ? QStringLiteral("uia-retry(%1)").arg(m_activeUiaAttempts)
+                                                   : QStringLiteral("uia"))
+                                          .arg(m_requestElapsed.elapsed());
+                finishRequest(request, selection.text, {});
                 return;
             }
-#endif
+
+            if (outcome == UiaProbeOutcome::BlockedOrPassword) {
+                m_nativeDeadline.stop();
+                markTargetWarm(targetWindow);
+                qDebug().noquote() << QStringLiteral("Selection lookup: class=%1 route=blocked-or-password elapsed=%2ms")
+                                          .arg(m_activeTargetClass)
+                                          .arg(m_requestElapsed.elapsed());
+                finishRequest(request, {}, selection.error);
+                return;
+            }
+
+            // Detect Windows UIPI elevation mismatch immediately on first miss
+            // so we avoid pointless retries/SendInput and surface a clear hint.
+            if (m_activeUiaAttempts == 1 && isTargetElevatedMismatch(targetHwnd)) {
+                m_nativeDeadline.stop();
+                qDebug().noquote() << QStringLiteral("Selection lookup: class=%1 route=uipi-elevated elapsed=%2ms")
+                                          .arg(m_activeTargetClass)
+                                          .arg(m_requestElapsed.elapsed());
+                emit selectedTextFailed(
+                    QStringLiteral("The active application runs as Administrator. Run TransAI as Administrator or use screenshot translation instead."),
+                    true);
+                return;
+            }
+
+            const int retryMs = uiaRetryDelayMs(outcome, m_activeTargetWasCold, m_activeTargetClass, m_activeUiaAttempts);
+            if (retryMs > 0 && targetHwnd && GetForegroundWindow() == targetHwnd) {
+                m_activeFallbackError = selection.error;
+                m_activeRetryRequest = request;
+                m_nativeRetryTimer.start(retryMs);
+                return;
+            }
+
+            m_nativeDeadline.stop();
+            if (outcome == UiaProbeOutcome::EmptyTextPattern || outcome == UiaProbeOutcome::NoTextPattern) {
+                markTargetWarm(targetWindow);
+            }
+
+            const CopyFallbackChord chord = shouldFallbackToCopyAfterUia(outcome, m_activeTargetClass);
+            if (chord != CopyFallbackChord::None) {
+                startWindowsCopyFallback(request, selection.error, targetWindow, static_cast<int>(chord));
+                return;
+            }
+
+            qDebug().noquote() << QStringLiteral("Selection lookup: class=%1 route=%2 attempts=%3 elapsed=%4ms")
+                                      .arg(m_activeTargetClass,
+                                           outcome == UiaProbeOutcome::TransientFailure ? QStringLiteral("uia-transient-empty")
+                                                                                        : QStringLiteral("uia-empty"))
+                                      .arg(m_activeUiaAttempts)
+                                      .arg(m_requestElapsed.elapsed());
+            finishRequest(request, {}, selection.error);
+            return;
+#else
+            m_nativeDeadline.stop();
             finishRequest(request, selection.text, selection.error);
+#endif
         }
     });
     watcher->setFuture(QtConcurrent::run(readFocusedSelection));
@@ -418,6 +603,22 @@ void SelectionTextProvider::requestNativeSelectedText()
 #endif
 
 #ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
+bool SelectionTextProvider::isTargetCold(quintptr targetWindow) const
+{
+    return targetWindow != 0 && !m_warmUiaTargets.contains(targetWindow);
+}
+
+void SelectionTextProvider::markTargetWarm(quintptr targetWindow)
+{
+    if (!targetWindow || m_warmUiaTargets.contains(targetWindow)) {
+        return;
+    }
+    if (m_warmUiaTargets.size() >= kMaxWarmUiaTargets) {
+        m_warmUiaTargets.removeFirst();
+    }
+    m_warmUiaTargets.push_back(targetWindow);
+}
+
 quintptr SelectionTextProvider::ensureClipboardOwnerWindow()
 {
     if (!m_clipboardOwnerWindow) {
@@ -429,21 +630,27 @@ quintptr SelectionTextProvider::ensureClipboardOwnerWindow()
     return m_clipboardOwnerWindow;
 }
 
-void SelectionTextProvider::startWindowsCopyFallback(quint64 request, const QString& fallbackError, quintptr targetWindow)
+void SelectionTextProvider::startWindowsCopyFallback(quint64 request, const QString& fallbackError,
+                                                     quintptr targetWindow, int copyChord)
 {
     cancelWindowsCopyFallback(false);
+    const auto chord = static_cast<WindowsSelectionFallbackPolicy::CopyFallbackChord>(copyChord);
     HWND hwnd = reinterpret_cast<HWND>(targetWindow);
-    if (!hwnd || GetForegroundWindow() != hwnd || isBlockedCopyFallbackTarget(hwnd) || !ensureClipboardOwnerWindow()) {
+    if (!hwnd || chord == WindowsSelectionFallbackPolicy::CopyFallbackChord::None
+        || GetForegroundWindow() != hwnd || isCurrentProcessWindow(hwnd) || !ensureClipboardOwnerWindow()) {
         finishRequest(request, {}, fallbackError);
         return;
     }
     auto* state = new WindowsCopyState;
     state->request = request;
     state->fallbackError = fallbackError;
+    state->targetClass = m_activeTargetClass;
     state->targetWindow = hwnd;
+    state->chord = chord;
     state->waitTimer.start();
     m_winCopyState = state;
-    qDebug() << "Falling back to guarded Ctrl+C selection copy";
+    qDebug().noquote() << QStringLiteral("Falling back to guarded %1 selection copy (class=%2)")
+                              .arg(QString::fromLatin1(chordName(chord)), state->targetClass);
     m_winCopyTimer.start();
     pollWindowsCopyFallback();
 }
@@ -483,7 +690,7 @@ void SelectionTextProvider::pollWindowsCopyFallback()
             return;
         }
         if (!state->backup.canRestore) {
-            qDebug() << "Skipping Ctrl+C fallback because existing clipboard data cannot be safely restored";
+            qDebug() << "Skipping copy fallback because existing clipboard data cannot be safely restored";
             const quint64 request = state->request;
             const QString error = state->fallbackError;
             cancelWindowsCopyFallback(false);
@@ -498,7 +705,7 @@ void SelectionTextProvider::pollWindowsCopyFallback()
             return;
         }
         state->seqBefore = GetClipboardSequenceNumber();
-        if (!sendCopyChord()) {
+        if (!sendCopyChord(state->chord)) {
             const quint64 request = state->request;
             const QString error = state->fallbackError;
             cancelWindowsCopyFallback(false);
@@ -524,14 +731,24 @@ void SelectionTextProvider::pollWindowsCopyFallback()
             return;
         }
         const quint64 request = state->request;
+        const QString cls = state->targetClass;
+        const char* route = chordName(state->chord);
         cancelWindowsCopyFallback(false);
+        qDebug().noquote() << QStringLiteral("Selection lookup: class=%1 route=%2 elapsed=%3ms")
+                                  .arg(cls, QString::fromLatin1(route))
+                                  .arg(m_requestElapsed.elapsed());
         finishRequest(request, copiedText, QStringLiteral("No selected text found"));
         return;
     }
 
     if (state->waitTimer.elapsed() >= kClipboardWaitTimeoutMs) {
         const quint64 request = state->request;
+        const QString cls = state->targetClass;
+        const char* route = chordName(state->chord);
         cancelWindowsCopyFallback(false);
+        qDebug().noquote() << QStringLiteral("Selection lookup: class=%1 route=%2-empty elapsed=%3ms")
+                                  .arg(cls, QString::fromLatin1(route))
+                                  .arg(m_requestElapsed.elapsed());
         finishRequest(request, {}, QStringLiteral("No selected text found"));
     }
 }
@@ -560,6 +777,13 @@ void SelectionTextProvider::cancelRequest()
     m_nativeLookupPending = false;
 #endif
 #ifdef TRANSAI_HAS_WINDOWS_COPY_FALLBACK
+    m_nativeRetryTimer.stop();
+    m_activeRetryRequest = 0;
+    m_activeTargetWindow = 0;
+    m_activeTargetClass.clear();
+    m_activeFallbackError.clear();
+    m_activeUiaAttempts = 0;
+    m_activeTargetWasCold = false;
     cancelWindowsCopyFallback(true);
 #endif
     if (m_waylandSelectionProcess) {

@@ -390,6 +390,17 @@ Window {
     }
 
     Timer {
+        id: selectionWarmUpTimer
+        interval: 150
+        repeat: false
+        onTriggered: {
+            if (typeof selectionTextProvider.warmUp === "function") {
+                selectionTextProvider.warmUp()
+            }
+        }
+    }
+
+    Timer {
         id: ocrWarmUpTimer
         interval: 1500
         repeat: false
@@ -529,6 +540,7 @@ Window {
         }
         settingsWindow.hotkeys.load(true)
         appView.preconnect()
+        selectionWarmUpTimer.start()
         ocrWarmUpTimer.start()
         if (initialCommand.length > 0) {
             Qt.callLater(function() {

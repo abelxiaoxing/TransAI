@@ -3,6 +3,15 @@
 
 #include <QString>
 
+enum class FocusedSelectionStatus {
+    Selected,
+    EmptyTextPattern,
+    NoTextPattern,
+    TransientFailure,
+    BlockedOrPassword,
+    PermissionRequired
+};
+
 // Read-only native accessibility query. Empty text without a platform error
 // means the focused control has no nonempty selection (e.g. only a caret).
 struct FocusedSelection {
@@ -12,8 +21,10 @@ struct FocusedSelection {
     // text selection so SelectionTextProvider may try a guarded copy fallback.
     bool canFallbackToCopy = false;
     bool permissionRequired = false;
+    FocusedSelectionStatus status = FocusedSelectionStatus::EmptyTextPattern;
 };
 
 FocusedSelection readFocusedSelection();
+void warmUpFocusedSelection();
 
 #endif // FOCUSED_SELECTION_H

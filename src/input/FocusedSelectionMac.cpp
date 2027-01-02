@@ -2,6 +2,10 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 
+void warmUpFocusedSelection()
+{
+}
+
 FocusedSelection readFocusedSelection()
 {
     if (!AXIsProcessTrusted()) {
