@@ -32,6 +32,10 @@ Window {
     signal settingsClosed()
 
     visible: false
+    // Break Qt Quick's automatic transientParent link to the enclosing mainWindow
+    // so Windows does not treat Settings as an owned window that jumps to the top
+    // whenever the translator window is raised, activated, or pinned.
+    transientParent: null
     flags: Qt.Window | Qt.FramelessWindowHint
     color: "transparent"
     title: I18n.t("Settings") + " — TransAI"
@@ -40,7 +44,7 @@ Window {
     width: 620
     height: 700
 
-    function open(focusTarget) {
+    function open(focusTarget, anchorRect) {
         settingView.reload()
         if (!initializedGeometry) {
             initializedGeometry = true
@@ -48,8 +52,26 @@ Window {
             const w = Math.max(minimumWidth, Math.min(setting.settingsWindowWidth || 620, area.width > 0 ? area.width : 620, setting.maxWindowWidth))
             const h = Math.max(minimumHeight, Math.min(setting.settingsWindowHeight || Math.min(760, Math.floor((area.height > 0 ? area.height : 800) * 0.9)), area.height > 0 ? area.height : 760, setting.maxWindowHeight))
             if (area.width > 0 && area.height > 0) {
-                const x = area.x + Math.max(0, Math.round((area.width - w) / 2))
-                const y = area.y + Math.max(0, Math.round((area.height - h) / 2))
+                var x = area.x + Math.max(0, Math.round((area.width - w) / 2))
+                var y = area.y + Math.max(0, Math.round((area.height - h) / 2))
+                if (anchorRect && anchorRect.width > 0 && anchorRect.height > 0) {
+                    const anchorCenterX = anchorRect.x + anchorRect.width / 2
+                    const anchorCenterY = anchorRect.y + anchorRect.height / 2
+                    const anchorOnArea = anchorCenterX >= area.x && anchorCenterX <= area.x + area.width
+                                      && anchorCenterY >= area.y && anchorCenterY <= area.y + area.height
+                    if (anchorOnArea) {
+                        const gap = 12
+                        const rightSpace = (area.x + area.width) - (anchorRect.x + anchorRect.width)
+                        const leftSpace = anchorRect.x - area.x
+                        if (rightSpace >= w + gap) {
+                            x = Math.max(area.x, Math.min(anchorRect.x + anchorRect.width + gap, area.x + area.width - w))
+                            y = Math.max(area.y, Math.min(anchorRect.y, area.y + area.height - h))
+                        } else if (leftSpace >= w + gap) {
+                            x = Math.max(area.x, Math.min(anchorRect.x - w - gap, area.x + area.width - w))
+                            y = Math.max(area.y, Math.min(anchorRect.y, area.y + area.height - h))
+                        }
+                    }
+                }
                 windowDismiss.setWindowGeometry(settingsWindow, Qt.rect(x, y, w, h))
             } else {
                 settingsWindow.width = w

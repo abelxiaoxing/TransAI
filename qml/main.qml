@@ -39,19 +39,28 @@ Window {
     property bool pendingUpdatePrompt: false
     property bool positionAtCursorOnShow: false
     property string captureCommand: ""
+    property bool restoreWindowOnCaptureCancel: false
     property bool trayVisible: true
     property bool quitting: false
     readonly property bool hasUpdateService: typeof updateService !== "undefined" && updateService !== null
     readonly property bool updateBlocksAutoHide: updateOverlay.shown || (hasUpdateService && updateService.downloadingOrInstalling)
 
     // 置顶开关：唯一写入口，窗口 flags 只在这里变更，并始终保留无边框标志。
-    function setPinned(value) {
+    function applyPinned(value, persist) {
         mainWindow.pinned = value
         const baseFlags = Qt.Window | Qt.FramelessWindowHint
         mainWindow.flags = value ? (baseFlags | Qt.WindowStaysOnTopHint) : baseFlags
         Qt.callLater(function() {
             windowDismiss.applyFramelessWindowStyle(mainWindow)
         })
+        if (persist && setting.windowPinned !== value) {
+            setting.windowPinned = value
+            setting.updateConfig()
+        }
+    }
+
+    function setPinned(value) {
+        applyPinned(value, true)
     }
 
     WindowGeometry {
@@ -80,7 +89,10 @@ Window {
     }
 
     function openSettingsAt(focusTarget) {
-        settingsWindow.open(focusTarget)
+        const anchor = mainWindow.visible
+            ? Qt.rect(mainWindow.x, mainWindow.y, mainWindow.width, mainWindow.height)
+            : Qt.rect(0, 0, 0, 0)
+        settingsWindow.open(focusTarget, anchor)
     }
 
     function openTranslator() {
@@ -129,7 +141,7 @@ Window {
 
     function tryAutoHide() {
         if (mainWindow.active || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide
-            || appView.previewWindowActive) {
+            || appView.previewWindowActive || settingsWindow.active) {
             return
         }
         var sinceLeave = lastPointerLeaveMs < 0 ? -1 : Date.now() - lastPointerLeaveMs
@@ -138,9 +150,27 @@ Window {
         }
     }
 
+    function restoreWindowAfterCancel() {
+        const shouldRestore = restoreWindowOnCaptureCancel
+        restoreWindowOnCaptureCancel = false
+        if (shouldRestore) {
+            positionAtCursorOnShow = false
+            showMainWindow()
+        }
+    }
+
     function handleApplicationCommand(command) {
         console.debug("Application command:", command)
-        if (captureCommand || screenshotCapture.captureInProgress) return
+        if (captureCommand || screenshotCapture.captureInProgress) {
+            // Re-pressing a screenshot hotkey during in-app region selection
+            // cancels the active overlay directly (mirrors Snipaste/WeChat).
+            if ((command === "translate-screenshot" || command === "extract-text")
+                && regionOverlays.length > 0) {
+                closeRegionOverlays()
+                screenshotCapture.cancelRegionSelection()
+            }
+            return
+        }
         if (command === "translate-selection") {
             appView.preconnect()
             positionAtCursorOnShow = setting.followCursor && !mainWindow.visible && !mainWindow.pinned
@@ -152,6 +182,7 @@ Window {
                 ocrEngine.warmUp()
             }
             const wasVisible = mainWindow.visible
+            restoreWindowOnCaptureCancel = wasVisible
             positionAtCursorOnShow = setting.followCursor && !mainWindow.pinned
             selectionTextProvider.cancelRequest()
             closeWindowAnimation.stop()
@@ -317,16 +348,24 @@ Window {
     ScreenshotCaptureService {
         id: screenshotCapture
         onImageCaptured: function(image) {
+            screenshotDelayTimer.stop()
             const command = mainWindow.captureCommand
             mainWindow.captureCommand = ""
+            mainWindow.restoreWindowOnCaptureCancel = false
             mainWindow.openTranslator()
             if (command === "extract-text") appView.startTextExtraction(image)
             else appView.startScreenshotTranslation(image)
             mainWindow.showMainWindow()
         }
-        onCaptureCanceled: mainWindow.captureCommand = ""
-        onCaptureFailed: function(reason) {
+        onCaptureCanceled: {
+            screenshotDelayTimer.stop()
             mainWindow.captureCommand = ""
+            mainWindow.restoreWindowAfterCancel()
+        }
+        onCaptureFailed: function(reason) {
+            screenshotDelayTimer.stop()
+            mainWindow.captureCommand = ""
+            mainWindow.restoreWindowOnCaptureCancel = false
             mainWindow.openTranslator()
             appView.showScreenshotError(reason)
             mainWindow.showMainWindow()
@@ -343,7 +382,9 @@ Window {
 
     Timer {
         id: screenshotDelayTimer
-        interval: 150
+        // Windows DWM hides frameless windows within 2-3 vsync frames (~50ms);
+        // keep 150ms on Linux/macOS where compositors (KWin/Picom) may fade out.
+        interval: Qt.platform.os === "windows" ? 65 : 150
         repeat: false
         onTriggered: screenshotCapture.captureInteractive()
     }
@@ -436,7 +477,8 @@ Window {
                 mainWindow.manualResizeEdges = 0
             }
             if (!mainWindow.visible || windowHover.hovered || appView.previewWindowHovered
-                || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
+                || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide
+                || settingsWindow.active) {
                 return
             }
             outsideClickCheckTimer.restart()
@@ -449,7 +491,8 @@ Window {
         repeat: false
         onTriggered: {
             if (!mainWindow.visible || windowHover.hovered || appView.previewWindowHovered
-                || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide) {
+                || mainWindow.pinned || isDraggingWindow || updateBlocksAutoHide
+                || settingsWindow.active) {
                 return
             }
             const sincePress = windowDismiss.msecsSinceLastWindowPress()
@@ -480,6 +523,9 @@ Window {
 
     Component.onCompleted: {
         sizing.initialize()
+        if (setting.windowPinned) {
+            applyPinned(true, false)
+        }
         settingsWindow.hotkeys.load(true)
         appView.preconnect()
         ocrWarmUpTimer.start()

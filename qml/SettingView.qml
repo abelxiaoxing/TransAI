@@ -91,6 +91,7 @@ Item {
         screenshotSection.restoreMode(setting.screenshotTranslateMode)
         screenshotSection.restoreVisionModel(setting.screenshotVisionModel)
         screenshotSection.restoreAdvanced(setting.screenshotMaxImageWidth, setting.screenshotJpegQuality)
+        screenshotSection.autoCopyEnabled = setting.ocrAutoCopy
 
         updateSection.autoCheckEnabled = setting.autoCheckUpdates
         updateSection.restoreMirrorMode(setting.updateMirrorMode)
@@ -117,6 +118,7 @@ Item {
         setting.updateCustomMirror = updateSection.customMirrorText.trim()
         setting.screenshotTranslateMode = screenshotSection.translateMode
         setting.screenshotVisionModel = screenshotSection.selectedVisionModel.trim()
+        setting.ocrAutoCopy = screenshotSection.autoCopyEnabled
         if (screenshotSection.maxImageWidth() > 0) {
             setting.screenshotMaxImageWidth = screenshotSection.maxImageWidth()
         }

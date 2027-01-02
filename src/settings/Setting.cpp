@@ -40,11 +40,13 @@ const char kScreenshotTranslateModeKey[] = "screenshotTranslateMode";
 const char kScreenshotVisionModelKey[] = "screenshotVisionModel";
 const char kScreenshotMaxImageWidthKey[] = "screenshotMaxImageWidth";
 const char kScreenshotJpegQualityKey[] = "screenshotJpegQuality";
+const char kOcrAutoCopyKey[] = "ocrAutoCopy";
 const char kVisionModelCapabilitiesKey[] = "visionModelCapabilities";
 const char kTargetLanguageKey[] = "targetLanguage";
 const char kFontScaleKey[] = "fontScale";
 const char kWindowWidthKey[] = "windowWidth";
 const char kWindowHeightKey[] = "windowHeight";
+const char kWindowPinnedKey[] = "windowPinned";
 const char kWindowXKey[] = "windowX";
 const char kWindowYKey[] = "windowY";
 const char kSettingsWindowWidthKey[] = "settingsWindowWidth";
@@ -164,12 +166,14 @@ Setting::Setting(QObject* parent, std::unique_ptr<SecretStore> secretStore)
     _screenshotTranslateMode = "auto";
     _screenshotMaxImageWidth = kDefaultMaxImageWidth;
     _screenshotJpegQuality = kDefaultJpegQuality;
+    _ocrAutoCopy = true;
     // Main-view preference: empty targetLanguage = "not set" (QML falls back
     // to the first entry of its language list).
     // Window geometry: 0 = not set (QML falls back to its default geometry).
     _fontScale = 1.0;
     _windowWidth = 0;
     _windowHeight = 0;
+    _windowPinned = false;
     _hasWindowPosition = false;
     _windowX = 0;
     _windowY = 0;
@@ -351,6 +355,11 @@ bool Setting::loadConfig()
     if (_screenshotJpegQuality <= 0 || _screenshotJpegQuality > 100) {
         _screenshotJpegQuality = kDefaultJpegQuality;
     }
+    const bool parsedOcrAutoCopy = obj.value(kOcrAutoCopyKey).toBool(true);
+    if (_ocrAutoCopy != parsedOcrAutoCopy) {
+        _ocrAutoCopy = parsedOcrAutoCopy;
+        emit ocrAutoCopyChanged();
+    }
 
     // Runtime-learned vision capability map per (provider, server, model).
     m_visionCapabilities.clear();
@@ -389,6 +398,11 @@ bool Setting::loadConfig()
     };
     _windowWidth = dimension(kWindowWidthKey, kMinWindowWidth, kMaxWindowWidth);
     _windowHeight = dimension(kWindowHeightKey, kMinWindowHeight, kMaxWindowHeight);
+    const bool parsedWindowPinned = obj.value(kWindowPinnedKey).toBool(false);
+    if (_windowPinned != parsedWindowPinned) {
+        _windowPinned = parsedWindowPinned;
+        emit windowPinnedChanged();
+    }
     const bool hasPos = obj.value(kWindowXKey).isDouble() && obj.value(kWindowYKey).isDouble();
     _hasWindowPosition = hasPos;
     _windowX = hasPos ? obj.value(kWindowXKey).toInt() : 0;
@@ -537,10 +551,12 @@ void Setting::updateConfig()
         {kScreenshotVisionModelKey, _screenshotVisionModel},
         {kScreenshotMaxImageWidthKey, _screenshotMaxImageWidth},
         {kScreenshotJpegQualityKey, _screenshotJpegQuality},
+        {kOcrAutoCopyKey, _ocrAutoCopy},
         {kTargetLanguageKey, _targetLanguage},
         {kFontScaleKey, qBound(0.85, _fontScale, 1.45)},
         {kWindowWidthKey, _windowWidth},
         {kWindowHeightKey, _windowHeight},
+        {kWindowPinnedKey, _windowPinned},
         {kSettingsWindowWidthKey, _settingsWindowWidth},
         {kSettingsWindowHeightKey, _settingsWindowHeight},
         {kAutoStartKey, _autoStart},

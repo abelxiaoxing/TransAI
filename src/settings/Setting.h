@@ -41,6 +41,7 @@ class Setting : public QObject
     Q_PROPERTY_AUTO(QString, screenshotVisionModel);
     Q_PROPERTY_AUTO(int, screenshotMaxImageWidth);
     Q_PROPERTY_AUTO(int, screenshotJpegQuality);
+    Q_PROPERTY_AUTO(bool, ocrAutoCopy);
 
     // Main-view preference. Empty targetLanguage means "not set" (QML falls
     // back to the first entry of its language list).
@@ -54,6 +55,7 @@ class Setting : public QObject
     // and always clamped to available screens via ensureWindowVisible().
     Q_PROPERTY_AUTO(int, windowWidth);
     Q_PROPERTY_AUTO(int, windowHeight);
+    Q_PROPERTY_AUTO(bool, windowPinned);
     Q_PROPERTY_AUTO(bool, hasWindowPosition);
     Q_PROPERTY_AUTO(int, windowX);
     Q_PROPERTY_AUTO(int, windowY);

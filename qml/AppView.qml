@@ -12,6 +12,9 @@ Item {
     property bool inputCollapsed: false
     property string submittedSource: ""
     property string permissionHint: ""
+    property string lastAutoCopiedOcrText: ""
+    property bool ocrClipboardSyncActive: false
+    property bool ocrClipboardDirty: false
     readonly property bool inputHasFocus: inputArea.textedit.activeFocus
     readonly property bool statusBusy: session.busy
     readonly property bool extracting: session.task === TranslationSession.Extract
@@ -71,7 +74,11 @@ Item {
         }
         if (failed || !sourceOnly) return ""
         if (permissionHint) return I18n.t(permissionHint)
-        return extracting ? I18n.t("Text extracted") : ""
+        if (extracting) {
+            if (ocrClipboardDirty) return I18n.t("Edited · click Copy to update clipboard")
+            return I18n.t("Text extracted")
+        }
+        return ""
     }
 
     signal settingClicked(string focusTarget)
@@ -312,12 +319,50 @@ Item {
 
     function copyAll() {
         if (!copyText.length) return
+        ocrSyncTimer.stop()
         clipboard.setText(copyText)
         copyFeedback.restart()
+        if (root.extracting) {
+            root.ocrClipboardDirty = false
+            if (setting.ocrAutoCopy) {
+                root.lastAutoCopiedOcrText = copyText
+                root.ocrClipboardSyncActive = true
+            }
+        }
     }
 
     onCanCollapseInputChanged: if (!canCollapseInput) inputCollapsed = false
-    onInputTextChanged: copyFeedback.stop()
+    onInputTextChanged: {
+        copyFeedback.stop()
+        if (root.extracting && !session.busy && setting.ocrAutoCopy && root.ocrClipboardSyncActive
+            && inputText !== root.lastAutoCopiedOcrText) {
+            ocrSyncTimer.restart()
+        }
+    }
+
+    Timer {
+        id: ocrSyncTimer
+        interval: 450
+        repeat: false
+        onTriggered: {
+            if (!root.extracting || session.busy || !setting.ocrAutoCopy || !root.ocrClipboardSyncActive) {
+                return
+            }
+            if (root.inputText === root.lastAutoCopiedOcrText || root.inputText.length === 0) {
+                return
+            }
+            if (typeof clipboard.text === "function" && clipboard.text() !== root.lastAutoCopiedOcrText) {
+                // Respect external clipboard writes rather than overwriting them.
+                root.ocrClipboardSyncActive = false
+                root.ocrClipboardDirty = true
+                return
+            }
+            clipboard.setText(root.inputText)
+            root.lastAutoCopiedOcrText = root.inputText
+            root.ocrClipboardDirty = false
+            copyFeedback.restart()
+        }
+    }
     onHasCapturedImageChanged: {
         if (!hasCapturedImage) {
             closeScreenshotPreview()
@@ -354,12 +399,24 @@ Item {
             enginePopup.close()
             langSelector.popup.close()
             copyFeedback.stop()
+            ocrSyncTimer.stop()
+            if (!root.extracting) {
+                root.ocrClipboardSyncActive = false
+                root.lastAutoCopiedOcrText = ""
+                root.ocrClipboardDirty = false
+            }
             root.permissionHint = ""
             root.sessionStarted()
         }
         onSourceReady: text => root.setSource(text)
         onExtracted: {
-            root.copyAll()
+            if (setting.ocrAutoCopy) {
+                root.copyAll()
+            } else {
+                root.ocrClipboardSyncActive = false
+                root.lastAutoCopiedOcrText = ""
+                root.ocrClipboardDirty = false
+            }
             inputArea.textedit.forceActiveFocus()
             inputArea.textedit.cursorPosition = 0
         }

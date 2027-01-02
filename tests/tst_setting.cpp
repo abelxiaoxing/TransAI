@@ -642,10 +642,14 @@ void TestSetting::followCursorAndDefaultShortcutsRoundTrip()
         Setting setting;
         QVERIFY(!setting.followCursor());
         QVERIFY(!setting.hasWindowPosition());
+        QVERIFY(!setting.windowPinned());
+        QVERIFY(setting.ocrAutoCopy());
         QCOMPARE(setting.defaultShortCut(), QStringLiteral("Alt+E"));
         QCOMPARE(setting.defaultScreenshotShortCut(), QStringLiteral("Alt+D"));
         QCOMPARE(setting.defaultExtractTextShortCut(), QStringLiteral("Alt+F"));
         setting.followCursor(true);
+        setting.windowPinned(true);
+        setting.ocrAutoCopy(false);
         setting.windowX(0);
         setting.windowY(145);
         setting.hasWindowPosition(true);
@@ -654,6 +658,8 @@ void TestSetting::followCursorAndDefaultShortcutsRoundTrip()
     {
         const Setting restarted;
         QVERIFY(restarted.followCursor());
+        QVERIFY(restarted.windowPinned());
+        QVERIFY(!restarted.ocrAutoCopy());
         QVERIFY(restarted.hasWindowPosition());
         QCOMPARE(restarted.windowX(), 0);
         QCOMPARE(restarted.windowY(), 145);

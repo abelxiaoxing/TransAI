@@ -105,6 +105,7 @@ QtObject {
         "Extract text": "截图识字",
         "Text extracted": "已识别文字",
         "Local OCR only. Recognized text replaces the clipboard contents.": "仅在本地识字，成功后会替换剪贴板内容。",
+        "Local OCR only. Auto-copy to clipboard is off (change in Screenshot Translation).": "仅在本地识字，自动复制已关闭（可在“截图翻译”中开启）。",
         "Global hotkeys aren't available on Wayland. Bind shortcuts in your desktop settings to run these commands:": "Wayland 下无法注册全局快捷键。请在桌面环境的快捷键设置中绑定以下命令：",
         "Click to record a shortcut": "点击录制快捷键",
         "Unavailable on this platform": "当前平台不可用",
@@ -135,6 +136,8 @@ QtObject {
         "MAX IMAGE WIDTH": "图片最大宽度",
         "JPEG QUALITY": "JPEG 质量",
         "Enter a value between %1 and %2": "请输入 %1 到 %2 之间的整数",
+        "OCR COPY": "识字复制",
+        "Auto-copy OCR text and sync edits to clipboard": "识别后自动复制，并在编辑时同步更新剪贴板",
 
         // Main view
         "Quick Translate": "快速翻译",
@@ -143,6 +146,7 @@ QtObject {
         "Stopped": "已停止",
         "Incomplete": "未译完",
         "From history": "来自历史记录",
+        "Edited · click Copy to update clipboard": "内容已修改，点击复制以更新剪贴板",
         "Ready": "就绪",
         "Translated": "翻译结果",
         "Translate (Ctrl+Enter)": "翻译 (Ctrl+Enter)",

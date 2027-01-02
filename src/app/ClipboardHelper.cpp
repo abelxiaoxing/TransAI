@@ -17,6 +17,12 @@ void ClipboardHelper::setText(const QString& text)
     QGuiApplication::clipboard()->setText(text);
 }
 
+QString ClipboardHelper::text() const
+{
+    const QClipboard* cb = QGuiApplication::clipboard();
+    return cb ? cb->text() : QString();
+}
+
 void ClipboardHelper::setImage(const QImage& image)
 {
     if (image.isNull()) {

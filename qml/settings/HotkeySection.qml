@@ -107,7 +107,9 @@ SectionCard {
                 Text {
                     width: parent.width
                     visible: row.modelData.command === "extract-text"
-                    text: I18n.t("Local OCR only. Recognized text replaces the clipboard contents.")
+                    text: setting.ocrAutoCopy
+                          ? I18n.t("Local OCR only. Recognized text replaces the clipboard contents.")
+                          : I18n.t("Local OCR only. Auto-copy to clipboard is off (change in Screenshot Translation).")
                     color: ThemeColors.mutedForeground
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap

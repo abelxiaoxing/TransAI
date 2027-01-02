@@ -66,6 +66,7 @@ public:
     bool commandServerStopped = false;
     Q_INVOKABLE void stop() { commandServerStopped = true; }
     Q_INVOKABLE void setText(const QString& text) { copied = text; }
+    Q_INVOKABLE QString text() const { return copied; }
     Q_INVOKABLE void setImage(const QImage& img) { copiedImage = img; }
     Q_INVOKABLE bool hasImage() const { return !clipboardImage.isNull(); }
     Q_INVOKABLE QImage image() const { return clipboardImage; }
@@ -1028,11 +1029,14 @@ private slots:
     void screenshotAdvancedCollapseRestoresExactCardHeight() {
         Page page;
         page.setting.displayLanguage("en");
+        page.setting.updateConfig();
         page.open("SettingView");
         QVERIFY(QMetaObject::invokeMethod(page.root(), "reload"));
+        QCoreApplication::processEvents();
 
         auto* section = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("screenshotSection"));
         QVERIFY(section);
+        QTest::qWait(50);
         const qreal collapsedHeight = section->height();
         QVERIFY(collapsedHeight > 0);
 
@@ -1062,6 +1066,108 @@ private slots:
         QTRY_VERIFY(page.text("auto vision result"));
         QCOMPARE(server.receivedBodies.size(), 1);
         QVERIFY(server.receivedBodies.first().contains("predominantly Chinese"));
+    }
+
+    void ocrAutoCopySwitchControlsClipboardAndSync() {
+        auto ocr = std::make_unique<FakeOcrEngine>();
+        ocr->outputs << QStringLiteral("first ocr") << QStringLiteral("second ocr");
+        Page page(std::move(ocr));
+        page.setting.displayLanguage("en");
+        page.setting.ocrAutoCopy(true);
+        page.open("AppView");
+
+        QImage image(64, 48, QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startTextExtraction", Q_ARG(QVariant, image)));
+        QTRY_COMPARE(page.clipboard.copied, QStringLiteral("first ocr"));
+
+        // Editing syncs to clipboard when clipboard still matches last auto-copied value.
+        page.root()->setProperty("inputText", QStringLiteral("edited ocr"));
+        QTRY_COMPARE(page.clipboard.copied, QStringLiteral("edited ocr"));
+
+        // If the user copies something externally, subsequent OCR edits do not overwrite it.
+        page.clipboard.copied = QStringLiteral("external user copy");
+        page.root()->setProperty("inputText", QStringLiteral("edited again"));
+        QTest::qWait(550);
+        QCOMPARE(page.clipboard.copied, QStringLiteral("external user copy"));
+        QVERIFY(page.root()->property("ocrClipboardDirty").toBool());
+
+        // When disabled in Settings, OCR extraction does not touch the clipboard.
+        page.setting.ocrAutoCopy(false);
+        page.clipboard.copied = QStringLiteral("untouched");
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startTextExtraction", Q_ARG(QVariant, image)));
+        QTRY_COMPARE(page.root()->property("inputText").toString(), QStringLiteral("second ocr"));
+        QTest::qWait(550);
+        QCOMPARE(page.clipboard.copied, QStringLiteral("untouched"));
+    }
+
+    void screenshotCancelRestoresWindowOnlyIfPreviouslyVisible() {
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* ctx = qmlContext(window);
+        auto* screenshotCapture = ctx->objectForName("screenshotCapture");
+        QVERIFY(screenshotCapture);
+
+        // Started while visible -> cancel restores visibility at original position.
+        QVERIFY(window->isVisible());
+        const QPoint originalPos = window->position();
+        QVERIFY(QMetaObject::invokeMethod(window, "handleApplicationCommand", Q_ARG(QVariant, QStringLiteral("translate-screenshot"))));
+        QTRY_VERIFY(!window->isVisible());
+        QMetaObject::invokeMethod(screenshotCapture, "captureCanceled");
+        QTRY_VERIFY(window->isVisible());
+        QCOMPARE(window->position(), originalPos);
+
+        // Started while hidden -> cancel keeps it hidden (avoid firing real OS capture
+        // which would immediately complete and show the window in tests).
+        window->hide();
+        QTRY_VERIFY(!window->isVisible());
+        window->setProperty("captureCommand", QStringLiteral("translate-screenshot"));
+        window->setProperty("restoreWindowOnCaptureCancel", false);
+        QMetaObject::invokeMethod(screenshotCapture, "captureCanceled");
+        QTest::qWait(150);
+        QVERIFY(!window->isVisible());
+        QCOMPARE(window->property("captureCommand").toString(), QString());
+    }
+
+    void settingsWindowHasNoTransientParent() {
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* settingsWin = qobject_cast<QQuickWindow*>(qmlContext(window)->objectForName("settingsWindow"));
+        QVERIFY(settingsWin);
+        QVERIFY(QMetaObject::invokeMethod(window, "openSettings"));
+        QTRY_VERIFY(settingsWin->isVisible());
+        QCOMPARE(settingsWin->transientParent(), nullptr);
+    }
+
+    void hotkeyOcrHintFollowsAutoCopySetting() {
+        Page page;
+        page.setting.displayLanguage("en");
+        page.setting.ocrAutoCopy(true);
+        page.setting.updateConfig();
+        page.open("SettingView");
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "reload"));
+        QTRY_VERIFY(page.text("Local OCR only. Recognized text replaces the clipboard contents."));
+
+        page.setting.ocrAutoCopy(false);
+        QTRY_VERIFY(page.text("Local OCR only. Auto-copy to clipboard is off (change in Screenshot Translation)."));
     }
 };
 

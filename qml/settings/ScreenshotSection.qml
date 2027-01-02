@@ -18,6 +18,7 @@ SectionCard {
     property string currentModel: ""
     property var detector: null
     property bool advancedExpanded: false
+    property alias autoCopyEnabled: ocrAutoCopySwitch.checked
 
     signal edited()
     signal saveRequested()
@@ -133,6 +134,34 @@ SectionCard {
         font.pixelSize: section.fontSizeHint
         wrapMode: Text.WordWrap
         lineHeight: 1.35
+    }
+
+    SettingsRow {
+        label: I18n.t("OCR COPY")
+
+        Row {
+            id: ocrAutoCopyRow
+            width: parent.width
+            height: Math.max(ocrAutoCopySwitch.height, ocrAutoCopyLabel.implicitHeight)
+            spacing: 10
+
+            ThemedSwitch {
+                id: ocrAutoCopySwitch
+                anchors.verticalCenter: parent.verticalCenter
+                accessibleLabel: I18n.t("Auto-copy OCR text and sync edits to clipboard")
+                onToggled: section.saveRequested()
+            }
+
+            Text {
+                id: ocrAutoCopyLabel
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, parent.width - ocrAutoCopySwitch.width - 10)
+                text: I18n.t("Auto-copy OCR text and sync edits to clipboard")
+                color: ThemeColors.secondaryForeground
+                font.pixelSize: section.fontSizeHint
+                wrapMode: Text.WordWrap
+            }
+        }
     }
 
     Item {

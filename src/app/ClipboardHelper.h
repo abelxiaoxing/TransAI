@@ -18,6 +18,7 @@ public:
     // Writes text to the system clipboard. Empty text is ignored so a
     // mis-tapped copy button never clears the user's clipboard.
     Q_INVOKABLE void setText(const QString& text);
+    Q_INVOKABLE QString text() const;
     Q_INVOKABLE void setImage(const QImage& image);
 
     // Returns true when the clipboard holds an image without plain text,
