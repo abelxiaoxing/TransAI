@@ -12,6 +12,7 @@ Popup {
     property bool confirmingClear: false
     property string searchQuery: ""
     property int selectedIndex: -1
+    property int copiedSourceIndex: -1
     // Timestamp of the last close so clicking the toggle button while open
     // (which closes on press via CloseOnPressOutside) does not immediately
     // re-open the popup on release.
@@ -36,17 +37,34 @@ Popup {
         return mm + "-" + dd
     }
 
-    function removeEntry(entry) {
-        const idx = translationHistory.entries.indexOf(entry)
-        if (idx >= 0) {
-            translationHistory.removeAt(idx)
+    function removeFilteredAt(filteredIdx) {
+        if (filteredIdx >= 0 && filteredIdx < filteredSourceIndices.length) {
+            copiedSourceIndex = -1
+            translationHistory.removeAt(filteredSourceIndices[filteredIdx])
         }
     }
 
     function removeSelected() {
-        if (selectedIndex >= 0 && selectedIndex < filteredEntries.length) {
-            removeEntry(filteredEntries[selectedIndex])
+        removeFilteredAt(selectedIndex)
+    }
+
+    function copySelected() {
+        if (selectedIndex < 0 || selectedIndex >= filteredEntries.length) {
+            return
         }
+        const entry = filteredEntries[selectedIndex]
+        if (!entry || !entry.result) {
+            return
+        }
+        clipboard.setText(entry.result)
+        copiedSourceIndex = filteredSourceIndices[selectedIndex]
+        copiedFeedbackTimer.restart()
+    }
+
+    Timer {
+        id: copiedFeedbackTimer
+        interval: 1200
+        onTriggered: popup.copiedSourceIndex = -1
     }
 
     Timer {
@@ -55,21 +73,27 @@ Popup {
         onTriggered: popup.confirmingClear = false
     }
 
-    readonly property var filteredEntries: {
+    readonly property var _filtered: {
         const all = translationHistory.entries
         const q = searchQuery.trim().toLowerCase()
-        if (q.length === 0) return all
-        const out = []
+        const entries = []
+        const indices = []
         for (var i = 0; i < all.length; ++i) {
             const e = all[i]
-            if ((e.source && e.source.toLowerCase().indexOf(q) !== -1)
+            if (q.length === 0
+                || (e.source && e.source.toLowerCase().indexOf(q) !== -1)
                 || (e.result && e.result.toLowerCase().indexOf(q) !== -1)
-                || (e.targetLanguage && e.targetLanguage.toLowerCase().indexOf(q) !== -1)) {
-                out.push(e)
+                || (e.targetLanguage && e.targetLanguage.toLowerCase().indexOf(q) !== -1)
+                || (e.provider && e.provider.toLowerCase().indexOf(q) !== -1)
+                || (e.model && e.model.toLowerCase().indexOf(q) !== -1)) {
+                entries.push(e)
+                indices.push(i)
             }
         }
-        return out
+        return { entries: entries, indices: indices }
     }
+    readonly property var filteredEntries: _filtered.entries
+    readonly property var filteredSourceIndices: _filtered.indices
 
     function moveSelection(delta) {
         const count = filteredEntries.length
@@ -103,6 +127,8 @@ Popup {
         clearFailed = false
         confirmingClear = false
         clearConfirmResetTimer.stop()
+        copiedFeedbackTimer.stop()
+        copiedSourceIndex = -1
         searchQuery = ""
         searchInput.text = ""
         selectedIndex = -1
@@ -111,7 +137,8 @@ Popup {
 
     onFilteredEntriesChanged: {
         if (filteredEntries.length === 0) selectedIndex = -1
-        else if (selectedIndex >= filteredEntries.length || selectedIndex < 0) selectedIndex = 0
+        else if (selectedIndex < 0) selectedIndex = 0
+        else if (selectedIndex >= filteredEntries.length) selectedIndex = filteredEntries.length - 1
     }
 
     x: 10
@@ -160,6 +187,9 @@ Popup {
                 event.accepted = true
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 popup.activateSelected()
+                event.accepted = true
+            } else if (event.matches(StandardKey.Copy)) {
+                popup.copySelected()
                 event.accepted = true
             } else if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace) {
                 popup.removeSelected()
@@ -229,7 +259,7 @@ Popup {
 
         TextField {
             id: searchInput
-            visible: translationHistory.entries.length > 5 || text.length > 0
+            visible: translationHistory.entries.length > 0 || text.length > 0
             width: contentColumn.width
             height: visible ? 30 : 0
             placeholderText: I18n.t("Search history...")
@@ -253,6 +283,21 @@ Popup {
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     popup.activateSelected()
                     event.accepted = true
+                } else if (event.matches(StandardKey.Copy) && selectedText.length === 0) {
+                    popup.copySelected()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
+                    // Never delete a history entry while the user is editing an IME composition.
+                    if (preeditText.length > 0) {
+                        return
+                    }
+                    if (text.length === 0) {
+                        popup.removeSelected()
+                        event.accepted = true
+                    } else if ((event.key === Qt.Key_Backspace && cursorPosition === 0 && selectedText.length === 0)
+                               || (event.key === Qt.Key_Delete && cursorPosition === text.length && selectedText.length === 0)) {
+                        event.accepted = true
+                    }
                 } else if (event.key === Qt.Key_Escape) {
                     if (text.length > 0) text = ""
                     else popup.close()
@@ -442,7 +487,10 @@ Popup {
 
                 Row {
                     id: itemActionsRow
-                    visible: entryCard.isHighlighted || itemCopyFeedback.running
+                    readonly property bool copied: itemCopyFeedback.running
+                                                   || (popup.copiedSourceIndex >= 0
+                                                       && popup.copiedSourceIndex === popup.filteredSourceIndices[entryCard.index])
+                    visible: entryCard.isHighlighted || copied
                     anchors.right: parent.right
                     anchors.rightMargin: 7
                     anchors.top: parent.top
@@ -454,10 +502,10 @@ Popup {
                         width: 24
                         height: 24
                         radius: 6
-                        color: itemCopyFeedback.running ? Qt.alpha(ThemeColors.success, 0.16)
+                        color: itemActionsRow.copied ? Qt.alpha(ThemeColors.success, 0.16)
                              : copyItemArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg
                         border.width: 1
-                        border.color: itemCopyFeedback.running ? Qt.alpha(ThemeColors.success, 0.4)
+                        border.color: itemActionsRow.copied ? Qt.alpha(ThemeColors.success, 0.4)
                                     : copyItemArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder
                         Accessible.role: Accessible.Button
                         Accessible.name: I18n.t("Copy translation")
@@ -467,8 +515,8 @@ Popup {
                             anchors.centerIn: parent
                             width: 12
                             height: 12
-                            name: itemCopyFeedback.running ? "check" : "copy"
-                            color: itemCopyFeedback.running ? ThemeColors.success
+                            name: itemActionsRow.copied ? "check" : "copy"
+                            color: itemActionsRow.copied ? ThemeColors.success
                                  : copyItemArea.containsMouse ? ThemeColors.foreground : ThemeColors.mutedForeground
                         }
 
@@ -511,7 +559,7 @@ Popup {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: popup.removeEntry(entryCard.modelData)
+                            onClicked: popup.removeFilteredAt(entryCard.index)
                         }
                     }
                 }

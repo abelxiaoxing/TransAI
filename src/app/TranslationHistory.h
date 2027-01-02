@@ -31,9 +31,12 @@ public:
 
     // Records a finished translation. type is "text" or "screenshot"
     // (screenshot entries carry an empty source; the image is never stored).
-    // Blank results are ignored.
+    // Blank results are ignored. provider/model are optional metadata used to
+    // surface the origin of cached results.
     Q_INVOKABLE void addEntry(const QString& type, const QString& source,
-                              const QString& result, const QString& targetLanguage);
+                              const QString& result, const QString& targetLanguage,
+                              const QString& provider = QString(),
+                              const QString& model = QString());
     // On failure keep the entries visible and retryable, not merely erased from RAM.
     Q_INVOKABLE bool clear();
     Q_INVOKABLE bool removeAt(int index);
@@ -47,6 +50,8 @@ public:
     // text, so they never match.
     Q_INVOKABLE QString findCachedResult(const QString& source,
                                         const QString& targetLanguage) const;
+    Q_INVOKABLE QVariantMap findCachedEntry(const QString& source,
+                                            const QString& targetLanguage) const;
 
     // Storage-limit constant, exposed for tests and future UI hints.
     static constexpr int maxEntries() { return 100; }

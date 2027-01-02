@@ -98,7 +98,7 @@ Item {
         updateSection.customMirrorText = setting.updateCustomMirror
 
         ready = true
-        Qt.callLater(detectModels)
+        Qt.callLater(function() { detectModels(false) })
     }
 
     function saveConfig() {
@@ -162,9 +162,9 @@ Item {
         })
     }
 
-    function detectModels() {
+    function detectModels(force) {
         if (canDetect()) {
-            modelSection.detect(providerSection.serverText.trim(), isOllamaProvider ? "" : setting.openaiApiKey, selectedProvider)
+            modelSection.detect(providerSection.serverText.trim(), isOllamaProvider ? "" : setting.openaiApiKey, selectedProvider, force !== false)
         }
     }
 
@@ -385,7 +385,7 @@ Item {
                 onSaveRequested: saveConfig()
                 onDetectRequested: {
                     setting.clearVisionCapabilitiesForActiveServer()
-                    detectModels()
+                    detectModels(true)
                 }
             }
 
@@ -434,6 +434,6 @@ Item {
         id: autoDetectTimer
         interval: 700
         repeat: false
-        onTriggered: detectModels()
+        onTriggered: detectModels(true)
     }
 }

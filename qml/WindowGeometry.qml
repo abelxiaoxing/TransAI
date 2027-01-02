@@ -22,10 +22,13 @@ Item {
     property bool fitPending: false
 
     function initialize() {
-        manualHeight = setting.windowHeight > 0
+        // Keep the user's preferred width, but always start with content-fitted
+        // height so a stale large windowHeight never blocks the screen with
+        // empty space. Manual height drags still stick for the current session.
+        manualHeight = false
         initialized = true
         resizeTo(setting.windowWidth || setting.defaultWindowWidth,
-                 setting.windowHeight || fittedHeight(), false)
+                 fittedHeight(), false)
         if (setting.hasWindowPosition && !setting.followCursor && windowDismiss.followCursorSupported) {
             windowDismiss.restoreWindowPosition(host, setting.windowX, setting.windowY)
         }
@@ -68,13 +71,59 @@ Item {
         onFinished: if (geometry.fitPending) geometry.fitSoon()
     }
 
+    function targetWidth() {
+        return setting.windowWidth || (translator.screenshotTranslation ? 480 : setting.defaultWindowWidth)
+    }
+
+    function snapToContent() {
+        if (!initialized || prompting || historyOpen || resizing || manualHeight) return
+        motion.stop()
+        fitTimer.stop()
+        fitPending = false
+        newSession = false
+        const width = targetWidth()
+        resizeTo(width, fittedHeight(), false)
+        // Re-check once in case changing width (e.g. 440 <-> 480) changed text wrapping.
+        const settledHeight = fittedHeight()
+        if (settledHeight !== host.height) {
+            resizeTo(width, settledHeight, false)
+        }
+    }
+
     function fitSoon() {
         if (!initialized || prompting || historyOpen || resizing || manualHeight) return
         fitPending = true
         if (!motion.running && !fitTimer.running) fitTimer.start()
     }
     function beginSession() {
+        // Always return to content-fitted height on a new translation so short
+        // results never leave a large blank block covering the screen.
         manualHeight = false
+        if (!initialized || prompting || historyOpen || resizing) {
+            newSession = true
+            return
+        }
+        if (!host.visible) {
+            // Snap synchronously before showMainWindow() so the window never
+            // pops up at the previous session's tall height and near-cursor
+            // placement uses the actual compact size.
+            snapToContent()
+            return
+        }
+        // Already visible: interrupt any stale growth animation and start
+        // shrinking immediately to the compact baseline instead of waiting for
+        // fitTimer's streaming debounce.
+        motion.stop()
+        fitTimer.stop()
+        fitPending = false
+        newSession = false
+        resizeTo(targetWidth(), fittedHeight(), true)
+    }
+    function resetAutoHeight() {
+        if (!initialized) return
+        manualHeight = false
+        setting.windowHeight = 0
+        save.restart()
         newSession = true
         fitSoon()
     }
@@ -85,7 +134,7 @@ Item {
             if (prompting || historyOpen || resizing || manualHeight || motion.running) return
             fitPending = false
             const height = geometry.fittedHeight()
-            const width = setting.windowWidth || (translator.screenshotTranslation ? 480 : setting.defaultWindowWidth)
+            const width = geometry.targetWidth()
             // Avoid oscillation as the stream wraps lines. Shrinking is fine
             // on a new request or when the user collapses/edits the source.
             if (newSession || !translator.statusBusy || height > host.height)

@@ -16,6 +16,8 @@ Item {
     property string output: ""
     property string rawError: ""
     property string cacheHitKey: ""
+    property string cacheHitSource: ""
+    property string lastActiveRoute: ""
     property var activeRequest: null
     // Vision-mode preview image (replaces the input panel while active).
     property var preview: null
@@ -80,6 +82,7 @@ Item {
         output = ""
         rawError = ""
         cacheHitKey = ""
+        cacheHitSource = ""
         phase = TranslationSession.Ready
     }
 
@@ -97,17 +100,31 @@ Item {
         output = entry.result
         if (src.trim().length > 0 && lang.length > 0) {
             cacheHitKey = lang + "\n" + src.trim()
+            cacheHitSource = formatCacheOrigin(entry)
             phase = TranslationSession.Cached
         }
         restored(entry)
         started()
     }
 
-    function translate(text, language) {
+    function formatCacheOrigin(entry) {
+        if (!entry) return ""
+        const model = (entry.model || "").trim()
+        const provider = (entry.provider || "").trim()
+        if (model.length > 0) return model
+        return provider
+    }
+
+    function activeRouteKey() {
+        return setting.provider + "\n" + setting.apiServer + "\n" + setting.model
+    }
+
+    function translate(text, language, forceBypass) {
         if (!text.trim()) return
         const resolvedLang = resolveAutoTextLanguage(text, language)
         const key = resolvedLang + "\n" + text.trim()
-        const bypass = cacheHitKey === key
+        const routeChanged = lastActiveRoute.length > 0 && lastActiveRoute !== activeRouteKey()
+        const bypass = !!forceBypass || routeChanged || cacheHitKey === key
         reset(TranslationSession.Text)
         submitText(text, resolvedLang, bypass)
         started()
@@ -115,16 +132,27 @@ Item {
 
     function submitText(text, language, bypass) {
         const resolvedLang = resolveAutoTextLanguage(text, language)
-        const cached = bypass ? "" : translationHistory.findCachedResult(text, resolvedLang)
-        if (cached) {
+        const routeKey = activeRouteKey()
+        const routeChanged = lastActiveRoute.length > 0 && lastActiveRoute !== routeKey
+        lastActiveRoute = routeKey
+        const skipCache = !!bypass || routeChanged
+        const cachedEntry = skipCache ? null : translationHistory.findCachedEntry(text, resolvedLang)
+        if (cachedEntry && cachedEntry.result) {
             activeRequest = null
-            output = cached
+            output = cachedEntry.result
             cacheHitKey = resolvedLang + "\n" + text.trim()
+            cacheHitSource = formatCacheOrigin(cachedEntry)
             phase = TranslationSession.Cached
             return
         }
         // Never consult live input/target controls when a response arrives.
-        activeRequest = Object.freeze({ service: translation, source: text, language: resolvedLang })
+        activeRequest = Object.freeze({
+            service: translation,
+            source: text,
+            language: resolvedLang,
+            provider: setting.provider,
+            model: setting.model
+        })
         phase = TranslationSession.Translating
         translation.translate(text, resolvedLang, setting.provider, setting.apiServer, setting.apiKey, setting.model)
     }
@@ -205,7 +233,8 @@ Item {
             const storedLang = (request.language === "__auto_zh__" || request.language === "__auto_en__")
                 ? "" : request.language
             translationHistory.addEntry(session.task === TranslationSession.Text ? "text" : "screenshot",
-                                        request.source, text, storedLang)
+                                        request.source, text, storedLang,
+                                        request.provider || "", request.model || "")
         }
         function onTranslationFailed(error) {
             const request = session.activeRequest

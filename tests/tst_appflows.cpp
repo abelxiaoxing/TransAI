@@ -1068,6 +1068,72 @@ private slots:
         QVERIFY(server.receivedBodies.first().contains("predominantly Chinese"));
     }
 
+    void modelDiscoveryPreservesListOnFailureForSameServer() {
+        FakeChatServer serverA;
+        FakeChatServer serverB;
+        QVERIFY(serverA.start());
+        QVERIFY(serverB.start());
+        const QJsonDocument okBody(QJsonObject{{"models", QJsonArray{QJsonObject{{"name", "qwen2.5"}}}}});
+        serverA.responses << ScriptedResponse{200, "OK", "application/json", okBody.toJson(QJsonDocument::Compact)};
+        serverA.responses << ScriptedResponse{500, "Internal Server Error", "application/json", R"({"error":{"message":"boom"}})"};
+        serverB.responses << ScriptedResponse{500, "Internal Server Error", "application/json", R"({"error":{"message":"other boom"}})"};
+
+        ModelDiscoveryService discovery;
+        discovery.detectModels(url(serverA), QString(), QStringLiteral("ollama"));
+        QTRY_COMPARE(discovery.availableModels(), QStringList{QStringLiteral("qwen2.5")});
+        QVERIFY(!discovery.lastDetectedTime().isEmpty());
+        QVERIFY(!discovery.lastDetectFailed());
+
+        // Same provider/server refresh failure preserves the previous list, and
+        // error/lastDetectFailed are already populated when isDetectingChanged(false) fires.
+        QString errorAtDetectFinish;
+        bool failedAtDetectFinish = false;
+        QObject::connect(&discovery, &ModelDiscoveryService::isDetectingChanged, &discovery, [&]() {
+            if (!discovery.isDetecting()) {
+                errorAtDetectFinish = discovery.error();
+                failedAtDetectFinish = discovery.lastDetectFailed();
+            }
+        });
+        discovery.detectModels(url(serverA), QString(), QStringLiteral("ollama"));
+        QTRY_VERIFY(!discovery.isDetecting() && discovery.lastDetectFailed());
+        QCOMPARE(errorAtDetectFinish, QStringLiteral("boom"));
+        QVERIFY(failedAtDetectFinish);
+        QCOMPARE(discovery.availableModels(), QStringList{QStringLiteral("qwen2.5")});
+        QCOMPARE(discovery.error(), QStringLiteral("boom"));
+
+        // Switching endpoint clears the old list so models do not leak across servers.
+        discovery.detectModels(url(serverB), QString(), QStringLiteral("ollama"));
+        QTRY_VERIFY(discovery.lastDetectFailed());
+        QVERIFY(discovery.availableModels().isEmpty());
+        QVERIFY(discovery.lastDetectedTime().isEmpty());
+    }
+
+    void switchingProviderBypassesHistoryCache() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("fresh ollama answer");
+        Page page;
+        page.history.clear();
+        page.history.addEntry("text", "hello", "stale openai answer", "English", "openai", "gpt-4o-mini");
+        page.setting.applyProviderConfig("openai");
+        page.setting.openaiApiServer(url(server));
+        page.setting.openaiApiKey("sk-test-1234567890");
+        page.setting.ollamaApiServer(url(server));
+        page.setting.ollamaModel("qwen2.5");
+        page.setting.targetLanguage("English");
+        page.setting.displayLanguage("en");
+        page.open("AppView");
+
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "translateSelection", Q_ARG(QVariant, QStringLiteral("hello"))));
+        QTRY_VERIFY(page.text("stale openai answer"));
+        QCOMPARE(server.receivedBodies.size(), 0);
+
+        // Switching provider bypasses cache even though the same source+lang exists in history.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "switchProvider", Q_ARG(QVariant, QStringLiteral("ollama"))));
+        QTRY_VERIFY(page.text("fresh ollama answer"));
+        QCOMPARE(server.receivedBodies.size(), 1);
+    }
+
     void ocrAutoCopySwitchControlsClipboardAndSync() {
         auto ocr = std::make_unique<FakeOcrEngine>();
         ocr->outputs << QStringLiteral("first ocr") << QStringLiteral("second ocr");
@@ -1138,6 +1204,33 @@ private slots:
         QCOMPARE(window->property("captureCommand").toString(), QString());
     }
 
+    void staleWindowHeightDoesNotLockTranslatorOpen() {
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.displayLanguage("en");
+        page.setting.windowWidth(780);
+        page.setting.windowHeight(675);
+        page.setting.updateConfig();
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        // Width preference is honored, while stale height does not produce a tall blank window.
+        QTRY_COMPARE(window->width(), 780);
+        QTRY_VERIFY(window->height() < 300);
+
+        // Even after a manual height override within a session, a new session refits to content.
+        auto* ctx = qmlContext(window);
+        auto* sizing = ctx->objectForName("sizing");
+        QVERIFY(sizing);
+        sizing->setProperty("manualHeight", true);
+        QVERIFY(QMetaObject::invokeMethod(sizing, "beginSession"));
+        QCOMPARE(sizing->property("manualHeight").toBool(), false);
+    }
+
     void settingsWindowHasNoTransientParent() {
         Page page(std::make_unique<FakeOcrEngine>());
         page.setting.autoCheckUpdates(false);
@@ -1157,6 +1250,198 @@ private slots:
         QCOMPARE(settingsWin->transientParent(), nullptr);
     }
 
+    void reverseTranslatePreservesPersistedTargetLanguage() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("Hello world") << answer("你好世界") << answer("Goodbye");
+        Page page;
+        page.openTranslator(server);
+        page.setting.targetLanguage("English");
+        page.setting.updateConfig();
+
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "translateSelection", Q_ARG(QVariant, QStringLiteral("你好世界"))));
+        QTRY_VERIFY(page.text("Hello world"));
+        QCOMPARE(server.receivedBodies.size(), 1);
+        QVERIFY(server.receivedBodies.last().contains("English"));
+
+        // Reverse translate uses temporary target without overwriting setting.targetLanguage.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "reverseTranslate"));
+        QTRY_VERIFY(page.text("你好世界"));
+        QCOMPARE(server.receivedBodies.size(), 2);
+        QVERIFY(server.receivedBodies.last().contains("简体中文"));
+        QCOMPARE(page.setting.targetLanguage(), QStringLiteral("English"));
+        QCOMPARE(Setting().targetLanguage(), QStringLiteral("English"));
+
+        // Next fresh selection restores the user's preferred target language.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "translateSelection", Q_ARG(QVariant, QStringLiteral("再见"))));
+        QTRY_VERIFY(page.text("Goodbye"));
+        QCOMPARE(server.receivedBodies.size(), 3);
+        QVERIFY(server.receivedBodies.last().contains("English"));
+    }
+
+    void manualLongInputAutoCollapsesOnceWithoutFightingManualExpand() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("first long result") << answer("second long result");
+        Page page;
+        page.openTranslator(server);
+
+        const QString longText = QStringLiteral("Line one.\nLine two.\nLine three.\nLine four.\nLine five.");
+        page.root()->setProperty("inputText", longText);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startTrans"));
+        QTRY_VERIFY(page.text("first long result"));
+        QCOMPARE(page.root()->property("inputCollapsed").toBool(), true);
+
+        // User expands the source to inspect it; retranslating the same text keeps it expanded.
+        page.root()->setProperty("inputCollapsed", false);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "submitTranslation", Q_ARG(QVariant, true)));
+        QTRY_VERIFY(page.text("second long result"));
+        QCOMPARE(page.root()->property("inputCollapsed").toBool(), false);
+    }
+
+    void enginePillStaysVisibleAcrossCachedAndIncompleteStates() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("partial text", "length");
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.openTranslator(server, QStringLiteral("test-model"));
+        page.history.addEntry("text", "cached-src", "cached-dst", "English", "ollama", "test-model");
+
+        auto* enginePill = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("enginePill"));
+        QVERIFY(enginePill);
+
+        // Cached state: both enginePill and "From history" status are visible.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "translateSelection", Q_ARG(QVariant, QStringLiteral("cached-src"))));
+        QTRY_VERIFY(page.text("From history"));
+        QVERIFY(enginePill->isVisible());
+
+        // Incomplete state: enginePill stays visible alongside "Incomplete".
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "translateSelection", Q_ARG(QVariant, QStringLiteral("uncached"))));
+        QTRY_VERIFY(page.text("Incomplete"));
+        QVERIFY(enginePill->isVisible());
+
+        // Local OCR extraction hides enginePill since no AI engine is used.
+        QImage img(32, 32, QImage::Format_RGB32);
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "startTextExtraction", Q_ARG(QVariant, img)));
+        QTRY_VERIFY(page.text("Text extracted"));
+        QVERIFY(!enginePill->isVisible());
+    }
+
+    void copyAndCloseShortcutCopiesAndHidesMainWindow() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << answer("copied and closed");
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.applyProviderConfig("ollama");
+        page.setting.ollamaModel("test-model");
+        page.setting.ollamaApiServer(url(server));
+        page.setting.targetLanguage("English");
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto* appView = qobject_cast<QQuickItem*>(qmlContext(window)->objectForName("appView"));
+        QVERIFY(appView);
+        QVERIFY(QMetaObject::invokeMethod(appView, "translateSelection", Q_ARG(QVariant, QStringLiteral("hello"))));
+        QTRY_VERIFY(withText(window->contentItem(), "copied and closed"));
+
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(page.clipboard.copied, QStringLiteral("copied and closed"));
+        QTRY_VERIFY(!window->isVisible());
+    }
+
+    void hiddenWindowSnapsToCompactHeightBeforeNewSessionShows() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        server.responses << ScriptedResponse{200, "OK", "text/event-stream", {}, true};
+        Page page(std::make_unique<FakeOcrEngine>());
+        page.setting.autoCheckUpdates(false);
+        page.setting.applyProviderConfig("ollama");
+        page.setting.ollamaModel("test-model");
+        page.setting.ollamaApiServer(url(server));
+        page.setting.targetLanguage("English");
+        page.setting.displayLanguage("en");
+        page.setting.updateConfig();
+
+        QQmlComponent component(page.view.engine(), QUrl("qrc:/qml/main.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> object(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        window->resize(Setting::kDefaultWindowWidth, 520);
+        QTRY_COMPARE(window->height(), 520);
+        window->hide();
+        QTRY_VERIFY(!window->isVisible());
+
+        auto* appView = qobject_cast<QQuickItem*>(qmlContext(window)->objectForName("appView"));
+        QVERIFY(appView);
+        QVERIFY(QMetaObject::invokeMethod(appView, "translateSelection", Q_ARG(QVariant, QStringLiteral("hi"))));
+        // Snapped synchronously while still hidden, before showMainWindow() runs.
+        QVERIFY2(window->height() < 300,
+                 qPrintable(QStringLiteral("Expected compact height while hidden, got %1").arg(window->height())));
+        server.finishPending(answer("Hi"));
+    }
+
+    void historyPopupSupportsDirectBackspaceDeleteCtrlCCopyAndModelSearch() {
+        FakeChatServer server;
+        Page page;
+        page.openTranslator(server);
+        page.history.addEntry("text", "first src", "first result", "English", "openai", "gpt-4o-mini");
+        page.history.addEntry("text", "second src", "second result", "English", "ollama", "qwen2.5");
+        page.view.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&page.view));
+
+        auto* button = qobject_cast<QQuickItem*>(qmlContext(page.root())->objectForName("historyButton"));
+        auto* popup = qmlContext(page.root())->objectForName("historyPopup");
+        QVERIFY(button && popup);
+        page.click(button);
+        QTRY_VERIFY(popup->property("opened").toBool());
+
+        // Search input is always visible when history is non-empty (even <= 5 entries).
+        auto* contentItem = popup->property("contentItem").value<QQuickItem*>();
+        QVERIFY(contentItem);
+        auto* searchInput = qobject_cast<QQuickItem*>(qmlContext(contentItem)->objectForName("searchInput"));
+        QVERIFY(searchInput && searchInput->isVisible());
+        QTRY_VERIFY(searchInput->hasActiveFocus());
+
+        // Ctrl+C copies the selected entry's translation directly.
+        QTest::keyClick(&page.view, Qt::Key_C, Qt::ControlModifier);
+        QTRY_COMPARE(page.clipboard.copied, QStringLiteral("second result"));
+
+        // Model name search filters entries.
+        searchInput->setProperty("text", QStringLiteral("gpt-4o"));
+        QTRY_COMPARE(popup->property("filteredEntries").toList().size(), 1);
+        searchInput->setProperty("text", QString());
+        QTRY_COMPARE(popup->property("filteredEntries").toList().size(), 2);
+
+        // Backspace during IME preedit must never delete a history entry.
+        QInputMethodEvent preeditEvent(QStringLiteral("ni"), {});
+        QCoreApplication::sendEvent(searchInput, &preeditEvent);
+        QCOMPARE(searchInput->property("preeditText").toString(), QStringLiteral("ni"));
+        QTest::keyClick(&page.view, Qt::Key_Backspace);
+        QCoreApplication::processEvents();
+        QCOMPARE(page.history.entries().size(), 2);
+
+        // Clear preedit; Backspace with empty search deletes the selected entry immediately without confirmation.
+        QInputMethodEvent clearPreedit(QString(), {});
+        QCoreApplication::sendEvent(searchInput, &clearPreedit);
+        QCOMPARE(searchInput->property("preeditText").toString(), QString());
+        QTest::keyClick(&page.view, Qt::Key_Backspace);
+        QTRY_COMPARE(page.history.entries().size(), 1);
+        QCOMPARE(page.history.entries().first().toMap().value("result").toString(), QStringLiteral("first result"));
+    }
+
     void hotkeyOcrHintFollowsAutoCopySetting() {
         Page page;
         page.setting.displayLanguage("en");
@@ -1168,6 +1453,42 @@ private slots:
 
         page.setting.ocrAutoCopy(false);
         QTRY_VERIFY(page.text("Local OCR only. Auto-copy to clipboard is off (change in Screenshot Translation)."));
+    }
+
+    void settingsReloadSkipsModelScanWhileFreshAndRefreshForces() {
+        FakeChatServer server;
+        QVERIFY(server.start());
+        const QJsonDocument okBody(QJsonObject{{"models", QJsonArray{QJsonObject{{"name", "qwen2.5"}}}}});
+        server.responses << ScriptedResponse{200, "OK", "application/json", okBody.toJson(QJsonDocument::Compact)}
+                         << ScriptedResponse{200, "OK", "application/json", okBody.toJson(QJsonDocument::Compact)};
+
+        QVERIFY(QDir().mkpath(profile()));
+        QFile config(QDir(profile()).filePath("config.json"));
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        config.write(QJsonDocument(QJsonObject{
+            {"configVersion", 2},
+            {"provider", "ollama"},
+            {"ollamaApiServer", url(server)},
+            {"ollamaModel", "qwen2.5"},
+            {"displayLanguage", "en"}
+        }).toJson());
+        config.close();
+
+        Page page;
+        page.open("SettingView");
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "reload"));
+        QTRY_COMPARE(server.receivedHeaders.size(), 1);
+
+        // Reopening Settings while fresh skips automatic rescanning.
+        QVERIFY(QMetaObject::invokeMethod(page.root(), "reload"));
+        QTest::qWait(150);
+        QCOMPARE(server.receivedHeaders.size(), 1);
+
+        // Explicit Refresh still forces a fresh scan.
+        auto* modelSection = qmlContext(page.root())->objectForName("modelSection");
+        QVERIFY(modelSection);
+        QMetaObject::invokeMethod(modelSection, "detectRequested");
+        QTRY_COMPARE(server.receivedHeaders.size(), 2);
     }
 };
 

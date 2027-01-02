@@ -10,6 +10,7 @@ Item {
     property bool nativeGlass: false
     property alias inputText: inputArea.text
     property bool inputCollapsed: false
+    property bool temporaryTargetOverride: false
     property string submittedSource: ""
     property string permissionHint: ""
     property string lastAutoCopiedOcrText: ""
@@ -70,7 +71,10 @@ Item {
         case TranslationSession.Translating: return I18n.t("Translating...")
         case TranslationSession.Incomplete: return I18n.t("Incomplete")
         case TranslationSession.Stopped: return I18n.t("Stopped")
-        case TranslationSession.Cached: return I18n.t("From history")
+        case TranslationSession.Cached:
+            return session.cacheHitSource.length > 0 && session.cacheHitSource !== root.activeModelLabel
+                ? I18n.t("From history · %1", session.cacheHitSource)
+                : I18n.t("From history")
         }
         if (failed || !sourceOnly) return ""
         if (permissionHint) return I18n.t(permissionHint)
@@ -84,6 +88,7 @@ Item {
     signal settingClicked(string focusTarget)
     signal screenshotRequested()
     signal sessionStarted()
+    signal copyAndCloseRequested()
     signal cancelPendingSelection()
     signal dragStarted(real globalX, real globalY)
     signal dragMoved(real globalX, real globalY)
@@ -127,6 +132,22 @@ Item {
         onTriggered: setting.updateConfig()
     }
 
+    function shouldAutoCollapse(text) {
+        return text.length > 280 || text.split("\n").length > 4
+    }
+
+    function restorePreferredTargetLanguage() {
+        if (!temporaryTargetOverride) return
+        temporaryTargetOverride = false
+        const idx = langSelector.model.indexOf(root.normalizeTargetLanguage(setting.targetLanguage))
+        langSelector.currentIndex = idx >= 0 ? idx : 0
+    }
+
+    function focusInput() {
+        inputArea.textedit.forceActiveFocus()
+        inputArea.textedit.selectAll()
+    }
+
     function setSource(text) {
         inputCollapsed = false
         submittedSource = text
@@ -135,14 +156,14 @@ Item {
     }
 
     function showManualInput(hint) {
+        restorePreferredTargetLanguage()
         const draft = inputText !== submittedSource ? inputText : ""
         session.reset(TranslationSession.Text)
         setSource("")
         inputText = draft
         session.started()
         permissionHint = hint || ""
-        inputArea.textedit.forceActiveFocus()
-        inputArea.textedit.selectAll()
+        focusInput()
     }
 
     function translateSelection(text) {
@@ -150,8 +171,9 @@ Item {
             showManualInput("")
             return
         }
+        restorePreferredTargetLanguage()
         setSource(text)
-        if (text.length > 280 || text.split("\n").length > 4) {
+        if (shouldAutoCollapse(text)) {
             inputCollapsed = true
         }
         session.translate(text, targetLanguage(text))
@@ -160,13 +182,17 @@ Item {
     function reverseTranslate() {
         const text = session.output.trim()
         if (!text) return
+        const reverseLang = session.resolveAutoTextLanguage(text, I18n.isChinese ? "__auto_zh__" : "__auto_en__")
         if (langSelector.currentIndex !== 0) {
-            langSelector.currentIndex = 0
-            setting.targetLanguage = "__auto__"
-            setting.updateConfig()
+            const reverseIdx = langSelector.model.indexOf(normalizeTargetLanguage(reverseLang))
+            temporaryTargetOverride = true
+            langSelector.currentIndex = reverseIdx >= 0 ? reverseIdx : 0
         }
         setSource(text)
-        session.translate(text, targetLanguage(text))
+        if (shouldAutoCollapse(text)) {
+            inputCollapsed = true
+        }
+        session.translate(text, reverseLang)
     }
 
     function switchProvider(nextProvider) {
@@ -177,7 +203,7 @@ Item {
         session.preconnect()
         if ((!root.sourceOnly || root.hasPreview) && !root.extracting
             && (root.hasPreview || root.inputText.trim().length > 0)) {
-            root.startTrans()
+            root.submitTranslation(true)
         }
     }
 
@@ -280,6 +306,7 @@ Item {
     }
 
     function clearInput() {
+        restorePreferredTargetLanguage()
         session.reset(TranslationSession.Text)
         setSource("")
         permissionHint = ""
@@ -288,15 +315,25 @@ Item {
     }
 
     function startTrans() {
+        submitTranslation(false)
+    }
+
+    function submitTranslation(forceBypass) {
         if (hasPreview) {
             startScreenshotTranslation(session.preview)
         } else if (inputText.trim()) {
+            const isNewSubmission = sourceOnly || inputText !== submittedSource
             submittedSource = inputText
-            session.translate(inputText, targetLanguage(inputText))
+            if (isNewSubmission && shouldAutoCollapse(inputText)) {
+                inputCollapsed = true
+                root.forceActiveFocus()
+            }
+            session.translate(inputText, targetLanguage(inputText), !!forceBypass)
         }
     }
 
     function startScreenshotTranslation(image) {
+        restorePreferredTargetLanguage()
         inputCollapsed = false
         session.screenshot(image, screenshotTargetLanguage())
     }
@@ -329,6 +366,12 @@ Item {
                 root.ocrClipboardSyncActive = true
             }
         }
+    }
+
+    function copyAllAndClose() {
+        if (!copyText.length) return
+        copyAll()
+        copyAndCloseRequested()
     }
 
     onCanCollapseInputChanged: if (!canCollapseInput) inputCollapsed = false
@@ -408,7 +451,12 @@ Item {
             root.permissionHint = ""
             root.sessionStarted()
         }
-        onSourceReady: text => root.setSource(text)
+        onSourceReady: text => {
+            root.setSource(text)
+            if (session.task === TranslationSession.Screenshot && root.shouldAutoCollapse(text)) {
+                root.inputCollapsed = true
+            }
+        }
         onExtracted: {
             if (setting.ocrAutoCopy) {
                 root.copyAll()
@@ -423,7 +471,11 @@ Item {
         onRestored: entry => {
             if (entry && entry.targetLanguage) {
                 const idx = langSelector.model.indexOf(root.normalizeTargetLanguage(entry.targetLanguage))
-                if (idx >= 0) langSelector.currentIndex = idx
+                if (idx >= 0) {
+                    const preferred = langSelector.model.indexOf(root.normalizeTargetLanguage(setting.targetLanguage))
+                    root.temporaryTargetOverride = (idx !== (preferred >= 0 ? preferred : 0))
+                    langSelector.currentIndex = idx
+                }
             }
         }
     }
@@ -466,6 +518,11 @@ Item {
         enabled: root.visible && !historyPopup.visible && !langSelector.popup.visible && root.copyText.length > 0
                  && !inputArea.textedit.selectedText && !result.textedit.selectedText
         onActivated: root.copyAll()
+    }
+    Shortcut {
+        sequences: ["Ctrl+Shift+C", "Meta+Shift+C"]
+        enabled: root.visible && !historyPopup.visible && !langSelector.popup.visible && root.copyText.length > 0
+        onActivated: root.copyAllAndClose()
     }
     Shortcut {
         sequences: [StandardKey.Paste]
@@ -524,6 +581,7 @@ Item {
             model: [I18n.t("Auto"), "简体中文", "繁体中文", "English", "日本語", "Deutsch", "한국어", "Español", "Français"]
             Component.onCompleted: currentIndex = Math.max(0, model.indexOf(root.normalizeTargetLanguage(setting.targetLanguage)))
             onActivated: {
+                root.temporaryTargetOverride = false
                 setting.targetLanguage = currentIndex === 0 ? "__auto__" : currentText
                 setting.updateConfig()
                 if ((!root.sourceOnly || root.hasPreview) && !root.extracting
@@ -656,8 +714,11 @@ Item {
             rightExtraPadding: 34 + (root.canCollapseInput ? 28 : 0) + (root.canClearInput ? 28 : 0)
             fontPixelSize: Math.round((root.sourceOnly ? 15 : 13) * root.fontScale)
             textColor: root.sourceOnly ? ThemeColors.foreground : ThemeColors.secondaryForeground
-            placeholderText: session.phase === TranslationSession.Recognizing ? I18n.t("Recognizing text...")
-                                                                            : I18n.t("Type or paste text to translate...")
+            placeholderText: session.phase === TranslationSession.Recognizing
+                             ? I18n.t("Recognizing text...")
+                             : (Qt.platform.os === "macos"
+                                ? I18n.t("Type or paste text to translate... (⌘Enter)")
+                                : I18n.t("Type or paste text to translate... (Ctrl+Enter)"))
             visible: !root.inputCollapsed
         }
 
@@ -1142,32 +1203,38 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: 17
             anchors.verticalCenter: parent.verticalCenter
-            visible: session.busy || session.phase === TranslationSession.Cached
-                     || (root.extracting && session.phase === TranslationSession.Ready)
+            visible: !enginePill.visible && (session.busy || session.phase === TranslationSession.Cached
+                     || (root.extracting && session.phase === TranslationSession.Ready))
             width: 6; height: 6; radius: 3
             color: session.busy ? ThemeColors.accent : ThemeColors.success
             SequentialAnimation on opacity {
-                running: session.busy
+                running: dot.visible && session.busy
                 loops: Animation.Infinite
                 onRunningChanged: if (!running) dot.opacity = 1.0
                 NumberAnimation { to: 0.28; duration: 650; easing.type: Easing.InOutSine }
                 NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutSine }
             }
         }
-        // Low-key engine quick-switcher pill shown when no transient status occupies the footer.
+        // Engine quick-switcher pill stays available across translation/cache/incomplete states
+        // (hidden only for multi-line permission hints and local-OCR-only extraction).
         Rectangle {
             id: enginePill
-            visible: root.statusText.length === 0
+            visible: !root.permissionHint && !root.extracting
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             height: 24
-            width: Math.min(Math.max(0, footerActions.x - 20), enginePillRow.implicitWidth + 16)
+            readonly property real footerAvail: Math.max(0, footerActions.x - 20)
+            readonly property real maxWidth: root.statusText.length > 0
+                ? Math.min(footerAvail, Math.max(56, Math.floor(footerAvail * 0.44)))
+                : footerAvail
+            width: Math.min(maxWidth, enginePillText.implicitWidth + 28)
             radius: 12
             color: enginePopup.opened ? ThemeColors.controlDown
-                 : (enginePillArea.containsMouse ? ThemeColors.controlHover : "transparent")
-            border.width: enginePopup.opened || enginePillArea.containsMouse ? 1 : 0
-            border.color: enginePopup.opened ? ThemeColors.borderActive : ThemeColors.borderStrong
+                 : (enginePillArea.containsMouse ? ThemeColors.controlHover : ThemeColors.chipBg)
+            border.width: 1
+            border.color: enginePopup.opened ? ThemeColors.borderActive
+                        : (enginePillArea.containsMouse ? ThemeColors.borderStrong : ThemeColors.chipBorder)
             Behavior on color { ColorAnimation { duration: 100 } }
             Accessible.role: Accessible.Button
             Accessible.name: root.activeModelLabel
@@ -1183,18 +1250,27 @@ Item {
                 spacing: 6
 
                 Rectangle {
+                    id: engineDot
                     width: 6; height: 6; radius: 3
                     anchors.verticalCenter: parent.verticalCenter
                     color: !root.isConfigured ? ThemeColors.warningText
                          : (root.isOllamaActive ? ThemeColors.accentPurple : ThemeColors.accent)
+                    SequentialAnimation on opacity {
+                        running: enginePill.visible && session.busy
+                        loops: Animation.Infinite
+                        onRunningChanged: if (!running) engineDot.opacity = 1.0
+                        NumberAnimation { to: 0.28; duration: 650; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutSine }
+                    }
                 }
 
                 Text {
-                    width: Math.max(0, parent.width - 12)
+                    id: enginePillText
+                    width: Math.max(0, enginePill.width - 28)
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.activeModelLabel
                     color: enginePillArea.containsMouse || enginePopup.opened
-                           ? ThemeColors.secondaryForeground : ThemeColors.subtleForeground
+                           ? ThemeColors.foreground : ThemeColors.mutedForeground
                     font.pixelSize: 11
                     font.weight: Font.Medium
                     elide: Text.ElideRight
@@ -1209,6 +1285,28 @@ Item {
                 onClicked: {
                     if (enginePopup.opened) enginePopup.close()
                     else if (Date.now() - enginePopup.closedAt > 250) enginePopup.open()
+                }
+            }
+
+            ToolTip {
+                id: enginePillTip
+                visible: enginePillArea.containsMouse && !enginePopup.opened
+                delay: 420
+                text: I18n.t("Switch provider")
+                padding: 6
+                leftPadding: 8
+                rightPadding: 8
+                contentItem: Text {
+                    text: enginePillTip.text
+                    color: ThemeColors.foreground
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+                background: Rectangle {
+                    color: ThemeColors.tooltipBg
+                    radius: 6
+                    border.width: 1
+                    border.color: ThemeColors.tooltipBorder
                 }
             }
         }
@@ -1373,8 +1471,8 @@ Item {
         Text {
             id: statusLabel
             visible: root.statusText.length > 0
-            anchors.left: parent.left
-            anchors.leftMargin: dot.visible ? 30 : 17
+            anchors.left: enginePill.visible ? enginePill.right : parent.left
+            anchors.leftMargin: enginePill.visible ? 8 : (dot.visible ? 30 : 17)
             anchors.right: footerActions.left
             anchors.rightMargin: 6
             anchors.verticalCenter: parent.verticalCenter
@@ -1517,6 +1615,29 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.copyAll()
+                }
+                ToolTip {
+                    id: copyButtonTip
+                    visible: copyArea.containsMouse && !copyFeedback.running
+                    delay: 420
+                    text: Qt.platform.os === "macos"
+                          ? I18n.t("Copy (⌘C) · Copy & close (⌘⇧C)")
+                          : I18n.t("Copy (Ctrl+C) · Copy & close (Ctrl+Shift+C)")
+                    padding: 6
+                    leftPadding: 8
+                    rightPadding: 8
+                    contentItem: Text {
+                        text: copyButtonTip.text
+                        color: ThemeColors.foreground
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                    background: Rectangle {
+                        color: ThemeColors.tooltipBg
+                        radius: 6
+                        border.width: 1
+                        border.color: ThemeColors.tooltipBorder
+                    }
                 }
                 Timer { id: copyFeedback; interval: 1500 }
             }

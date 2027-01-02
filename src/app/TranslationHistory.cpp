@@ -17,6 +17,8 @@ const char kTypeKey[] = "type";
 const char kSourceKey[] = "source";
 const char kResultKey[] = "result";
 const char kTargetLanguageKey[] = "targetLanguage";
+const char kProviderKey[] = "provider";
+const char kModelKey[] = "model";
 const char kTimestampKey[] = "timestamp";
 const char kTypeText[] = "text";
 const char kTypeScreenshot[] = "screenshot";
@@ -38,7 +40,8 @@ TranslationHistory::TranslationHistory(QObject* parent)
 }
 
 void TranslationHistory::addEntry(const QString& type, const QString& source,
-                                  const QString& result, const QString& targetLanguage)
+                                  const QString& result, const QString& targetLanguage,
+                                  const QString& provider, const QString& model)
 {
     if (!available() || result.trimmed().isEmpty()) {
         return;
@@ -51,6 +54,12 @@ void TranslationHistory::addEntry(const QString& type, const QString& source,
     entry.insert(QLatin1String(kSourceKey), source);
     entry.insert(QLatin1String(kResultKey), result);
     entry.insert(QLatin1String(kTargetLanguageKey), targetLanguage);
+    if (!provider.trimmed().isEmpty()) {
+        entry.insert(QLatin1String(kProviderKey), provider.trimmed());
+    }
+    if (!model.trimmed().isEmpty()) {
+        entry.insert(QLatin1String(kModelKey), model.trimmed());
+    }
     entry.insert(QLatin1String(kTimestampKey), QDateTime::currentDateTime().toString(Qt::ISODate));
 
     m_entries.prepend(entry);
@@ -85,12 +94,12 @@ bool TranslationHistory::removeAt(int index)
     return true;
 }
 
-QString TranslationHistory::findCachedResult(const QString& source,
-                                             const QString& targetLanguage) const
+QVariantMap TranslationHistory::findCachedEntry(const QString& source,
+                                               const QString& targetLanguage) const
 {
     const QString normalizedSource = source.trimmed();
     if (normalizedSource.isEmpty() || targetLanguage.isEmpty()) {
-        return QString();
+        return QVariantMap();
     }
     for (const QVariant& variant : m_entries) {
         const QVariantMap entry = variant.toMap();
@@ -102,10 +111,16 @@ QString TranslationHistory::findCachedResult(const QString& source,
         }
         const QString result = entry.value(QLatin1String(kResultKey)).toString();
         if (!result.trimmed().isEmpty()) {
-            return result;
+            return entry;
         }
     }
-    return QString();
+    return QVariantMap();
+}
+
+QString TranslationHistory::findCachedResult(const QString& source,
+                                             const QString& targetLanguage) const
+{
+    return findCachedEntry(source, targetLanguage).value(QLatin1String(kResultKey)).toString();
 }
 
 void TranslationHistory::load()
@@ -149,6 +164,14 @@ void TranslationHistory::load()
         entry.insert(QLatin1String(kSourceKey), obj.value(QLatin1String(kSourceKey)).toString());
         entry.insert(QLatin1String(kResultKey), result);
         entry.insert(QLatin1String(kTargetLanguageKey), obj.value(QLatin1String(kTargetLanguageKey)).toString());
+        const QString provider = obj.value(QLatin1String(kProviderKey)).toString().trimmed();
+        if (!provider.isEmpty()) {
+            entry.insert(QLatin1String(kProviderKey), provider);
+        }
+        const QString model = obj.value(QLatin1String(kModelKey)).toString().trimmed();
+        if (!model.isEmpty()) {
+            entry.insert(QLatin1String(kModelKey), model);
+        }
         entry.insert(QLatin1String(kTimestampKey), obj.value(QLatin1String(kTimestampKey)).toString());
         m_entries.append(entry);
         if (m_entries.size() >= maxEntries()) {

@@ -411,8 +411,9 @@ Window {
         }
         onSelectedTextFailed: function(reason, permissionRequired) {
             mainWindow.openTranslator()
-            mainWindow.showMainWindow()
             appView.showManualInput(permissionRequired ? reason : "")
+            mainWindow.showMainWindow()
+            appView.focusInput()
         }
     }
 
@@ -619,6 +620,11 @@ Window {
         }
         onReleased: mainWindow.finishWindowDrag()
         onCanceled: mainWindow.cancelWindowDrag()
+        onDoubleClicked: {
+            if (edges & Qt.BottomEdge) {
+                sizing.resetAutoHeight()
+            }
+        }
     }
 
     // Visual frame with rounded corners on transparent compositors
@@ -721,6 +727,7 @@ Window {
             nativeGlass: windowDismiss.nativeGlass
             onDesiredWindowHeightChanged: sizing.fitSoon()
             onSessionStarted: sizing.beginSession()
+            onCopyAndCloseRequested: closeWindowAnimation.start()
             onCancelPendingSelection: selectionTextProvider.cancelRequest()
             onDragStarted: function(gx, gy) { mainWindow.beginWindowDrag(gx, gy) }
             onDragMoved: function(gx, gy) { mainWindow.updateWindowDrag(gx, gy) }

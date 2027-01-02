@@ -170,9 +170,19 @@ void TestTranslationHistory::findCachedResultMatchesIdenticalRequest()
 
     // A newer answer for the same request wins (the cache follows the history).
     history.addEntry(QStringLiteral("text"), QStringLiteral("hello"),
-                     QStringLiteral("喂"), QStringLiteral("简体中文"));
+                     QStringLiteral("喂"), QStringLiteral("简体中文"),
+                     QStringLiteral("ollama"), QStringLiteral("qwen2.5:7b"));
     QCOMPARE(history.findCachedResult(QStringLiteral("hello"), QStringLiteral("简体中文")),
              QStringLiteral("喂"));
+    const QVariantMap cachedEntry = history.findCachedEntry(QStringLiteral("hello"), QStringLiteral("简体中文"));
+    QCOMPARE(cachedEntry.value(QStringLiteral("provider")).toString(), QStringLiteral("ollama"));
+    QCOMPARE(cachedEntry.value(QStringLiteral("model")).toString(), QStringLiteral("qwen2.5:7b"));
+
+    // Metadata survives reload.
+    TranslationHistory reloaded;
+    const QVariantMap reloadedEntry = reloaded.findCachedEntry(QStringLiteral("hello"), QStringLiteral("简体中文"));
+    QCOMPARE(reloadedEntry.value(QStringLiteral("provider")).toString(), QStringLiteral("ollama"));
+    QCOMPARE(reloadedEntry.value(QStringLiteral("model")).toString(), QStringLiteral("qwen2.5:7b"));
     history.clear();
 }
 

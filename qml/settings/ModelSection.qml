@@ -43,7 +43,10 @@ SectionCard {
     signal saveRequested()
     signal detectRequested()
 
-    function detect(server, key, provider) {
+    function detect(server, key, provider, force) {
+        if (!force && modelDetector.isFresh(server, key, provider)) {
+            return
+        }
         modelDetector.detectModels(server, key, provider)
     }
 
@@ -92,7 +95,7 @@ SectionCard {
             }
         }
         onIsDetectingChanged: {
-            if (!isDetecting && availableModels.length === 0) {
+            if (!isDetecting && (error !== "" || availableModels.length === 0)) {
                 section.openPopupAfterDetect = false
             }
         }
@@ -410,8 +413,20 @@ SectionCard {
             anchors.verticalCenter: parent.verticalCenter
             anchors.leftMargin: 10
             anchors.rightMargin: 10
-            text: modelDetector.error !== "" ? modelDetector.error
-                  : (modelDetector.availableModels.length > 0 ? I18n.t("%1 models detected — pick one from the dropdown.", modelDetector.availableModels.length) : "")
+            text: {
+                if (modelDetector.error !== "") {
+                    if (modelDetector.availableModels.length > 0) {
+                        return I18n.t("%1 (keeping %2 cached models)", modelDetector.error, modelDetector.availableModels.length)
+                    }
+                    return modelDetector.error
+                }
+                if (modelDetector.availableModels.length > 0) {
+                    return modelDetector.lastDetectedTime.length > 0
+                        ? I18n.t("%1 models detected · %2", modelDetector.availableModels.length, modelDetector.lastDetectedTime)
+                        : I18n.t("%1 models detected — pick one from the dropdown.", modelDetector.availableModels.length)
+                }
+                return ""
+            }
             color: modelDetector.error !== "" ? ThemeColors.error : ThemeColors.mutedForeground
             font.pixelSize: 12
             wrapMode: Text.WordWrap
