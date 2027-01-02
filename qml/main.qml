@@ -391,6 +391,21 @@ Window {
                 mainWindow.pendingUpdatePrompt = true
             }
         }
+        function onTrayCheckFinished(status, detail) {
+            if (status === "update-available") {
+                mainWindow.pendingUpdatePrompt = false
+                mainWindow.showMainWindow()
+                updateOverlay.open()
+            } else if (status === "up-to-date") {
+                if (trayLoader.item) {
+                    trayLoader.item.notify("TransAI", I18n.t("You're already on the latest version (v%1)", detail))
+                }
+            } else if (status === "error") {
+                if (trayLoader.item) {
+                    trayLoader.item.notify(I18n.t("Update check failed"), I18n.t(detail))
+                }
+            }
+        }
         function onReadyToRestartForUpdate() {
             mainWindow.quitApplication()
         }
@@ -630,6 +645,7 @@ Window {
         }
 
         Loader {
+            id: trayLoader
             active: !["offscreen", "minimal", "dummy"].includes(Qt.platform.pluginName)
             sourceComponent: AppTray {
                 visible: mainWindow.trayVisible
@@ -646,8 +662,7 @@ Window {
                     mainWindow.openSettingsAt("")
                 }
                 onCheckForUpdates: {
-                    mainWindow.openSettingsAt("")
-                    if (mainWindow.hasUpdateService) updateService.checkForUpdates(false)
+                    if (mainWindow.hasUpdateService) updateService.checkForUpdatesFromTray()
                 }
                 onQuitRequested: mainWindow.quitApplication()
             }

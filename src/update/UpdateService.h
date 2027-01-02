@@ -86,6 +86,7 @@ public:
     bool isSupportedOnPlatform() const { return !m_platformAssetKey.isEmpty(); }
 
     Q_INVOKABLE void checkForUpdates(bool silent = false);
+    Q_INVOKABLE void checkForUpdatesFromTray();
     Q_INVOKABLE void startUpdate();
     Q_INVOKABLE void cancelUpdate();
     Q_INVOKABLE void skipCurrentUpdate();
@@ -111,6 +112,9 @@ signals:
     void errorMessageChanged();
     // Emitted after a silent startup check discovers a non-skipped newer version.
     void autoUpdatePromptRequested();
+    // Emitted after a manual tray check finishes: status is "update-available",
+    // "up-to-date", or "error". Manual tray checks ignore skippedUpdateVersion.
+    void trayCheckFinished(const QString& status, const QString& detail);
     // Emitted once the detached updater has been spawned and the app should
     // flush settings, release its single-instance lock, and quit.
     void readyToRestartForUpdate();
@@ -127,6 +131,7 @@ private:
     void clearActiveReply();
 
     // Check phase
+    void startUpdateCheck(bool silent, bool fromTray);
     void tryNextManifestCandidate();
     void handleManifestFinished(QNetworkReply* reply, const UpdateLogic::MirrorCandidate& candidate, int generation);
     void startGitHubApiFallback(int generation);
@@ -152,6 +157,7 @@ private:
 
     State m_state = Idle;
     bool m_silentCheck = false;
+    bool m_trayCheck = false;
     bool m_updateAvailable = false;
     bool m_canSelfUpdate = false;
     bool m_skipRestartForTesting = false;

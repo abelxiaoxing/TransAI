@@ -12,6 +12,12 @@ SystemTrayIcon {
     signal checkForUpdates()
     signal quitRequested()
 
+    function notify(title, message) {
+        if (supportsMessages) {
+            showMessage(title, message, SystemTrayIcon.Information, 4000)
+        }
+    }
+
     function labelWithShortcut(label, shortcut) {
         return tray.hotkeysSupported && shortcut && shortcut.length > 0
             ? (label + " (" + shortcut + ")")

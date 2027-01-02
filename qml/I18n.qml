@@ -42,6 +42,8 @@ QtObject {
         "VERSION": "当前版本",
         "Checking for updates...": "正在检查更新…",
         "You're up to date": "已是最新版本",
+        "You're already on the latest version (v%1)": "当前已是最新版本（v%1）",
+        "Update check failed": "检查更新失败",
         "New version available": "发现新版本",
         "New version available: v%1": "发现新版本：v%1",
         "Downloading update...": "正在下载更新…",

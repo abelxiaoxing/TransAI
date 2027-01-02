@@ -285,6 +285,15 @@ private slots:
         QTRY_COMPARE(service.state(), UpdateService::UpdateAvailable);
         QCOMPARE(promptSpy.count(), 1); // No second silent prompt!
 
+        // 2b) Manual tray check ignores skippedUpdateVersion and reports via trayCheckFinished.
+        QSignalSpy traySpy(&service, &UpdateService::trayCheckFinished);
+        badMirror.responses << ScriptedResponse{502, "Bad Gateway", "text/html", "<html>oops</html>"};
+        goodOrigin.responses << ScriptedResponse{200, "OK", "application/json", manifestBytes};
+        service.checkForUpdatesFromTray();
+        QTRY_COMPARE(traySpy.count(), 1);
+        QCOMPARE(traySpy.first().at(0).toString(), QStringLiteral("update-available"));
+        QCOMPARE(traySpy.first().at(1).toString(), QStringLiteral("1.1.0"));
+
         // 3) Download failover: badMirror serves a corrupted ZIP with wrong SHA256 ->
         //    UpdateService rejects it and seamlessly falls back to goodOrigin.
         badMirror.responses << ScriptedResponse{200, "OK", "application/octet-stream", corruptZip};

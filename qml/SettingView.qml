@@ -151,6 +151,7 @@ Item {
             if (target === "apiKey") item = providerSection
             else if (target === "model") item = modelSection
             else if (target === "screenshot") item = screenshotSection
+            else if (target === "update") item = updateSection
             if (!item) return
             const maxY = Math.max(0, flickable.contentHeight - flickable.height)
             flickable.contentY = Math.max(0, Math.min(maxY, item.y))

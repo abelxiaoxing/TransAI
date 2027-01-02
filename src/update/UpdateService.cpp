@@ -334,12 +334,23 @@ void UpdateService::clearActiveReply()
 
 void UpdateService::checkForUpdates(bool silent)
 {
+    startUpdateCheck(silent, false);
+}
+
+void UpdateService::checkForUpdatesFromTray()
+{
+    startUpdateCheck(false, true);
+}
+
+void UpdateService::startUpdateCheck(bool silent, bool fromTray)
+{
     if (isDownloadingOrInstalling()) {
         return;
     }
     clearActiveReply();
     ++m_operationGeneration;
     m_silentCheck = silent;
+    m_trayCheck = fromTray;
     setError(QString());
     m_lastCandidateError.clear();
     setState(Checking);
@@ -355,8 +366,12 @@ void UpdateService::checkForUpdates(bool silent)
 
     if (m_candidates.isEmpty()) {
         if (!m_silentCheck) {
-            setError(QStringLiteral("Could not check for updates: no valid download source configured"));
+            const QString msg = QStringLiteral("Could not check for updates: no valid download source configured");
+            setError(msg);
             setState(Error);
+            if (m_trayCheck) {
+                emit trayCheckFinished(QStringLiteral("error"), msg);
+            }
         } else {
             setState(Idle);
         }
@@ -439,10 +454,14 @@ void UpdateService::tryNextApiCandidate(int generation)
     }
     if (m_candidateIndex >= m_candidates.size()) {
         if (!m_silentCheck) {
-            setError(m_lastCandidateError.isEmpty()
-                         ? QStringLiteral("Could not check for updates right now. Please try again later.")
-                         : m_lastCandidateError);
+            const QString msg = m_lastCandidateError.isEmpty()
+                ? QStringLiteral("Could not check for updates right now. Please try again later.")
+                : m_lastCandidateError;
+            setError(msg);
             setState(Error);
+            if (m_trayCheck) {
+                emit trayCheckFinished(QStringLiteral("error"), msg);
+            }
         } else {
             setState(Idle);
         }
@@ -561,10 +580,17 @@ void UpdateService::finalizeReleaseCheck(const UpdateLogic::UpdateRelease& relea
 
     if (!m_updateAvailable) {
         setState(UpToDate);
+        if (m_trayCheck) {
+            emit trayCheckFinished(QStringLiteral("up-to-date"), currentVersion());
+        }
         return;
     }
 
     setState(UpdateAvailable);
+    if (m_trayCheck) {
+        emit trayCheckFinished(QStringLiteral("update-available"), m_release.version);
+        return;
+    }
     const QString skipped = m_setting ? UpdateLogic::normalizeVersion(m_setting->skippedUpdateVersion()) : QString();
     if (m_silentCheck && skipped != m_release.version) {
         emit autoUpdatePromptRequested();
